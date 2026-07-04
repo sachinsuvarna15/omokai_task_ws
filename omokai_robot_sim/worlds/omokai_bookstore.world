@@ -3,6 +3,15 @@
   <world name="default">
     <!-- Required Gazebo Sim system plugins for spawning, rendering, and sensors -->
     <plugin
+    	filename="libomokai_human_collision_proxy_system.so"
+    	name="omokai::sim::HumanCollisionProxySystem">
+    	
+    	<actor_name>walking_person_1</actor_name>
+    	<proxy_name>walking_person_collision_1</proxy_name>
+    	<proxy_z>0.85</proxy_z>
+    </plugin>
+    
+    <plugin
     	filename="libomokai_actor_pose_publisher_system.so"
     	name="omokai::sim::ActorPosePublisherSystem">
     	

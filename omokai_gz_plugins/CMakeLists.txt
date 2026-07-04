@@ -62,4 +62,18 @@ install(
   DESTINATION lib
 )
 
+add_library(omokai_human_collision_proxy_system SHARED
+  src/human_collision_proxy_system.cpp
+)
+
+target_link_libraries(omokai_human_collision_proxy_system
+  gz-sim8::gz-sim8
+  gz-plugin2::gz-plugin2
+)
+
+install(
+  TARGETS omokai_human_collision_proxy_system
+  DESTINATION lib
+)
+
 ament_package()

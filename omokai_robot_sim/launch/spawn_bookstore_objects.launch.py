@@ -26,6 +26,7 @@ def spawn_entity(name, model_path, x, y, z, roll=0.0, pitch=0.0, yaw=0.0):
 
 
 def generate_launch_description():
+
     home = os.path.expanduser('~')
 
     models_dir = os.path.join(
@@ -43,9 +44,9 @@ def generate_launch_description():
         'model.sdf'
     )
 
-    human_proxy = os.path.join(
+    human_collision_proxy = os.path.join(
         models_dir,
-        'human_proxy',
+        'human_collision_proxy',
         'model.sdf'
     )
 
@@ -75,8 +76,6 @@ def generate_launch_description():
         # ==================================================
         # VISIBLE HUMAN ACTOR
         # ==================================================
-        # This is only the visual human.
-        # It will later follow walking_person_proxy_1.
         TimerAction(
             period=3.0,
             actions=[
@@ -94,30 +93,29 @@ def generate_launch_description():
         ),
 
         # ==================================================
-        # HUMAN PROXY MODEL
+        # INVISIBLE HUMAN COLLISION PROXY
         # ==================================================
-        # This is the real collision / tracking / navigation body.
-        # Robot avoidance and RViz marker should use this.
-#        TimerAction(
-#           period=3.5,
-#            actions=[
-#                spawn_entity(
-#                   name='walking_person_proxy_1',
-#                   model_path=human_proxy,
-#                    x=0.8579,
-#                   y=2.4134,
-#                    z=0.85,
-#                    roll=0.0,
-#                    pitch=0.0,
-#                    yaw=0.0
-#                )
-#            ]
-#        ),
+        # This is the real collision body.
+        # It follows walking_person_1 using the Gazebo collision proxy plugin.
+        TimerAction(
+            period=3.5,
+            actions=[
+                spawn_entity(
+                    name='walking_person_collision_1',
+                    model_path=human_collision_proxy,
+                    x=0.8579,
+                    y=2.4134,
+                    z=0.85,
+                    roll=0.0,
+                    pitch=0.0,
+                    yaw=0.0
+                )
+            ]
+        ),
 
         # ==================================================
         # BOOKSTORE OBJECTS
         # ==================================================
-
         TimerAction(
             period=5.0,
             actions=[
