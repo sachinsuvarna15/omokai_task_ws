@@ -34,6 +34,7 @@ setup(
         	'bookstore_dynamic_object_tracker = omokai_navigation.bookstore_dynamic_object_tracker:main',
         	'human_path_to_cmd_path = omokai_navigation.human_path_to_cmd_path:main',
         	'human_actor_velocity_controller = omokai_navigation.human_actor_velocity_controller:main',
+        	'odom_tf_broadcaster = omokai_navigation.odom_tf_broadcaster:main',
         ],
     },
 )

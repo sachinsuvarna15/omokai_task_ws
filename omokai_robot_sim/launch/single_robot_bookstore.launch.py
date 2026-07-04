@@ -13,15 +13,33 @@ from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description():
+
     home = os.path.expanduser('~')
-    
-    plugin_path = os.path.join(
-    	home,
-    	'omokai_ws',
-    	'install',
-    	'omokai_gz_plugins',
-    	'lib'
+
+    # ==================================================
+    # PATHS
+    # ==================================================
+
+    omokai_plugin_path = os.path.join(
+        home,
+        'omokai_ws',
+        'install',
+        'omokai_gz_plugins',
+        'lib'
     )
+
+    actor_plugin_path = os.path.join(
+        home,
+        'omokai_ws',
+        'install',
+        'gazebo_ros_actor_plugin',
+        'lib'
+    )
+
+    system_plugin_path = ':'.join([
+        actor_plugin_path,
+        omokai_plugin_path
+    ])
 
     world_file = os.path.join(
         home,
@@ -52,7 +70,6 @@ def generate_launch_description():
         'models'
     )
 
-    # Parent folder of "Walking actor"
     walking_actor_path = os.path.join(
         omokai_description_models,
         'walking_actor'
@@ -100,13 +117,38 @@ def generate_launch_description():
         turtlebot3_description,
     ])
 
-    return LaunchDescription([
-    
-    	SetEnvironmentVariable(
-    		name='GZ_SIM_SYSTEM_PLUGIN_PATH',
-    		value=plugin_path
-    	),
+    # ==================================================
+    # RVIZ ROBOT MODEL: OFFICIAL TURTLEBOT3 BURGER URDF
+    # ==================================================
 
+    burger_urdf = os.path.join(
+        turtlebot3_description,
+        'urdf',
+        'turtlebot3_burger.urdf'
+    )
+
+    with open(burger_urdf, 'r') as infp:
+        robot_description_xml = infp.read()
+    
+    robot_description_xml = robot_description_xml.replace('${namespace}', '')
+    
+    robot_description = {
+    	'robot_description': robot_description_xml
+    }
+
+    # ==================================================
+    # LAUNCH DESCRIPTION
+    # ==================================================
+
+    return LaunchDescription([
+
+        # Gazebo plugin paths
+        SetEnvironmentVariable(
+            name='GZ_SIM_SYSTEM_PLUGIN_PATH',
+            value=system_plugin_path
+        ),
+
+        # Gazebo model/resource paths
         SetEnvironmentVariable(
             name='GZ_SIM_RESOURCE_PATH',
             value=resource_path
@@ -117,19 +159,82 @@ def generate_launch_description():
             value=resource_path
         ),
 
-        # Launch AWS Bookstore world
+        # ==================================================
+        # ROBOT MODEL FOR RVIZ
+        # ==================================================
+
+        Node(
+            package='robot_state_publisher',
+            executable='robot_state_publisher',
+            name='robot_state_publisher',
+            output='screen',
+            parameters=[
+                robot_description,
+                {'use_sim_time': True}
+            ]
+        ),
+        
+        Node(
+        	package='joint_state_publisher',
+        	executable='joint_state_publisher',
+        	name='joint_state_publisher',
+        	output='screen',
+        	parameters=[
+        		{'use_sim_time': True}
+        	]
+        ),
+        
+        Node(
+        	package='omokai_navigation',
+        	executable='odom_tf_broadcaster',
+        	name='odom_tf_broadcaster',
+        	output='screen'
+        ),
+
+        # Camera TF for custom RGB-D camera on Burger
+        Node(
+            package='tf2_ros',
+            executable='static_transform_publisher',
+            name='camera_link_tf',
+            arguments=[
+                '0.12', '0.0', '0.16',
+                '0.0', '0.0', '0.0',
+                'base_link',
+                'camera_link'
+            ],
+            output='screen'
+        ),
+
+        Node(
+            package='tf2_ros',
+            executable='static_transform_publisher',
+            name='camera_optical_tf',
+            arguments=[
+                '0.0', '0.0', '0.0',
+                '-1.5708', '0.0', '-1.5708',
+                'camera_link',
+                'camera_optical_frame'
+            ],
+            output='screen'
+        ),
+
+        # ==================================================
+        # GAZEBO WORLD
+        # ==================================================
+
         ExecuteProcess(
             cmd=['gz', 'sim', '-r', '-v', '4', world_file],
             output='screen'
         ),
 
-        # Spawn TurtleBot3 RGB-D after Gazebo starts
+        # Spawn custom TurtleBot3 Burger RGB-D Gazebo SDF
         TimerAction(
             period=5.0,
             actions=[
                 Node(
                     package='ros_gz_sim',
                     executable='create',
+                    name='spawn_omokai_tb3_rgbd',
                     arguments=[
                         '-world', 'default',
                         '-file', robot_sdf,
@@ -142,19 +247,18 @@ def generate_launch_description():
                 )
             ]
         ),
-                
-#        TimerAction(
- #       	period=30.0,
-  #      	actions=[
- #       		Node(
-  #      			package='omokai_navigation',
-   #     			executable='human_path_planner',
-   #     			name='human_path_planner',
-   #     			output='screen'
-   #     		)
-    #    	]
-    #    ),
-        
+
+        # ==================================================
+        # HUMAN ACTOR CONTROL
+        # ==================================================
+
+        Node(
+            package='omokai_navigation',
+            executable='human_actor_velocity_controller',
+            name='human_actor_velocity_controller',
+            output='screen'
+        ),
+
         TimerAction(
             period=31.0,
             actions=[
@@ -166,21 +270,7 @@ def generate_launch_description():
                 )
             ]
         ),
-        
-        Node(
-        	package='omokai_navigation',
-        	executable='human_actor_velocity_controller',
-        	name='human_actor_velocity_controller',
-        	output='screen'
-        ),
-        
-#        Node(
-#        	package='omokai_navigation',
- #       	executable='human_path_to_cmd_path',
- #       	name='human_path_to_cmd_path',
- #       	output='screen'
-  #      ),
-        
+
         TimerAction(
             period=31.5,
             actions=[
@@ -196,12 +286,18 @@ def generate_launch_description():
             ]
         ),
 
-        # Start all ROS-Gazebo bridges from separate launch file
+        # ==================================================
+        # ROS-GAZEBO BRIDGE
+        # ==================================================
+
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(bridge_launch)
         ),
 
-        # Spawn human + bottle + lunch bag + dry bag after world is stable
+        # ==================================================
+        # BOOKSTORE OBJECTS + HUMAN ACTOR SPAWN
+        # ==================================================
+
         TimerAction(
             period=26.0,
             actions=[
