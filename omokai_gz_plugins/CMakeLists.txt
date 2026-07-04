@@ -76,4 +76,32 @@ install(
   DESTINATION lib
 )
 
+add_library(omokai_robot_pose_guard_system SHARED
+  src/robot_pose_guard_system.cpp
+)
+
+target_link_libraries(omokai_robot_pose_guard_system
+  gz-sim8::gz-sim8
+  gz-plugin2::gz-plugin2
+)
+
+install(
+  TARGETS omokai_robot_pose_guard_system
+  DESTINATION lib
+)
+
+add_library(omokai_world_pose_lock_system SHARED
+  src/world_pose_lock_system.cpp
+)
+
+target_link_libraries(omokai_world_pose_lock_system
+  gz-sim8::gz-sim8
+  gz-plugin2::gz-plugin2
+)
+
+install(
+  TARGETS omokai_world_pose_lock_system
+  DESTINATION lib
+)
+
 ament_package()

@@ -229,7 +229,7 @@ def generate_launch_description():
 
         # Spawn custom TurtleBot3 Burger RGB-D Gazebo SDF
         TimerAction(
-            period=5.0,
+            period=10.0,
             actions=[
                 Node(
                     package='ros_gz_sim',
@@ -260,7 +260,7 @@ def generate_launch_description():
         ),
 
         TimerAction(
-            period=31.0,
+            period=12.0,
             actions=[
                 Node(
                     package='omokai_navigation',
@@ -299,7 +299,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=26.0,
+            period=10.0,
             actions=[
                 IncludeLaunchDescription(
                     PythonLaunchDescriptionSource(spawn_objects_launch)
