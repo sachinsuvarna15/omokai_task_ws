@@ -1,4 +1,5 @@
 <?xml version="1.0" ?>
+    <static>true</static>
 <!--
 Copyright 2020 Google LLC.
 
