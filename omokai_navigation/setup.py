@@ -35,6 +35,8 @@ setup(
         	'human_path_to_cmd_path = omokai_navigation.human_path_to_cmd_path:main',
         	'human_actor_velocity_controller = omokai_navigation.human_actor_velocity_controller:main',
         	'odom_tf_broadcaster = omokai_navigation.odom_tf_broadcaster:main',
+        	'human_astar_planner = omokai_navigation.human_astar_planner:main',
+        	'human_pure_pursuit_controller = omokai_navigation.human_pure_pursuit_controller:main',
         ],
     },
 )

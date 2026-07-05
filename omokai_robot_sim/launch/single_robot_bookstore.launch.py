@@ -9,7 +9,6 @@ from launch.actions import (
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
-from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description():
@@ -50,24 +49,21 @@ def generate_launch_description():
         'omokai_bookstore.world'
     )
 
-    bookstore_path = os.path.join(
+    local_omokai_description = os.path.join(
         home,
         'omokai_ws',
         'src',
-        'aws-robomaker-bookstore-world'
-    )
-
-    aws_models_path = os.path.join(
-        bookstore_path,
-        'models'
+        'omokai_description'
     )
 
     omokai_description_models = os.path.join(
-        home,
-        'omokai_ws',
-        'src',
-        'omokai_description',
+        local_omokai_description,
         'models'
+    )
+
+    aws_bookstore_models = os.path.join(
+        omokai_description_models,
+        'aws_bookstore_models'
     )
 
     walking_actor_path = os.path.join(
@@ -75,17 +71,13 @@ def generate_launch_description():
         'walking_actor'
     )
 
-    turtlebot3_gazebo = get_package_share_directory('turtlebot3_gazebo')
-    turtlebot3_description = get_package_share_directory('turtlebot3_description')
-
-    turtlebot3_models = os.path.join(
-        turtlebot3_gazebo,
-        'models'
+    omokai_tb3_model = os.path.join(
+        omokai_description_models,
+        'omokai_tb3_rgbd'
     )
 
     robot_sdf = os.path.join(
-        omokai_description_models,
-        'omokai_tb3_rgbd',
+        omokai_tb3_model,
         'model.sdf'
     )
 
@@ -111,29 +103,31 @@ def generate_launch_description():
         '/opt/ros/jazzy/share',
         walking_actor_path,
         omokai_description_models,
-        aws_models_path,
-        bookstore_path,
-        turtlebot3_models,
-        turtlebot3_description,
+        aws_bookstore_models,
     ])
 
     # ==================================================
-    # RVIZ ROBOT MODEL: OFFICIAL TURTLEBOT3 BURGER URDF
+    # RVIZ ROBOT MODEL: LOCAL OMOKAI TURTLEBOT3 BURGER URDF
     # ==================================================
 
     burger_urdf = os.path.join(
-        turtlebot3_description,
+        omokai_tb3_model,
         'urdf',
-        'turtlebot3_burger.urdf'
+        'omokai_tb3_burger.urdf'
     )
 
     with open(burger_urdf, 'r') as infp:
         robot_description_xml = infp.read()
-    
+
     robot_description_xml = robot_description_xml.replace('${namespace}', '')
-    
+
+    robot_description_xml = robot_description_xml.replace(
+        'package://turtlebot3_description',
+        'file://' + omokai_tb3_model
+    )
+
     robot_description = {
-    	'robot_description': robot_description_xml
+        'robot_description': robot_description_xml
     }
 
     # ==================================================
@@ -173,22 +167,25 @@ def generate_launch_description():
                 {'use_sim_time': True}
             ]
         ),
-        
+
         Node(
-        	package='joint_state_publisher',
-        	executable='joint_state_publisher',
-        	name='joint_state_publisher',
-        	output='screen',
-        	parameters=[
-        		{'use_sim_time': True}
-        	]
+            package='joint_state_publisher',
+            executable='joint_state_publisher',
+            name='joint_state_publisher',
+            output='screen',
+            parameters=[
+                {'use_sim_time': True}
+            ]
         ),
-        
+
         Node(
-        	package='omokai_navigation',
-        	executable='odom_tf_broadcaster',
-        	name='odom_tf_broadcaster',
-        	output='screen'
+            package='omokai_navigation',
+            executable='odom_tf_broadcaster',
+            name='odom_tf_broadcaster',
+            output='screen',
+            parameters=[
+                {'use_sim_time': True}
+            ]
         ),
 
         # Camera TF for custom RGB-D camera on Burger
@@ -229,7 +226,7 @@ def generate_launch_description():
 
         # Spawn custom TurtleBot3 Burger RGB-D Gazebo SDF
         TimerAction(
-            period=10.0,
+            period=20.0,
             actions=[
                 Node(
                     package='ros_gz_sim',
@@ -241,7 +238,7 @@ def generate_launch_description():
                         '-name', 'omokai_tb3_rgbd',
                         '-x', '0.0',
                         '-y', '0.0',
-                        '-z', '0.05'
+                        '-z', '0.20'
                     ],
                     output='screen'
                 )
@@ -254,9 +251,22 @@ def generate_launch_description():
 
         Node(
             package='omokai_navigation',
-            executable='human_actor_velocity_controller',
-            name='human_actor_velocity_controller',
-            output='screen'
+            executable='human_astar_planner',
+            name='human_astar_planner',
+            output='screen',
+            parameters=[
+                {'use_sim_time': True}
+            ]
+        ),
+
+        Node(
+            package='omokai_navigation',
+            executable='human_pure_pursuit_controller',
+            name='human_pure_pursuit_controller',
+            output='screen',
+            parameters=[
+                {'use_sim_time': True}
+            ]
         ),
 
         TimerAction(
@@ -266,13 +276,16 @@ def generate_launch_description():
                     package='omokai_navigation',
                     executable='human_marker_publisher',
                     name='human_marker_publisher',
-                    output='screen'
+                    output='screen',
+                    parameters=[
+                        {'use_sim_time': True}
+                    ]
                 )
             ]
         ),
 
         TimerAction(
-            period=31.5,
+            period=35.0,
             actions=[
                 Node(
                     package='omokai_navigation',
@@ -280,7 +293,8 @@ def generate_launch_description():
                     name='bookstore_dynamic_object_tracker',
                     output='screen',
                     parameters=[
-                        {'frame_id': 'odom'}
+                        {'frame_id': 'odom'},
+                        {'use_sim_time': True}
                     ]
                 )
             ]
