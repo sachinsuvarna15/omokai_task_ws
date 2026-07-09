@@ -22,7 +22,7 @@ class HumanPurePursuitController(Node):
         self.goal_tolerance = 0.30
         self.waypoint_tolerance = 0.30
 
-        self.linear_speed = 0.35
+        self.linear_speed = 0.6
         self.max_angular_speed = 1.5
         self.k_angular = 1.8
 

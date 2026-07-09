@@ -32,9 +32,9 @@ class BookstorePoseTracker(Node):
         # We publish it from the known spawn pose for now.
         self.static_actor_pose = {
             'walking_person_1': {
-                'x': 0.8579,
-                'y': 2.4134,
-                'z': 0.95,
+                'x': -0.5924210548400879,
+                'y': 6.582104206085205,
+                'z': 1.03,
             }
         }
 

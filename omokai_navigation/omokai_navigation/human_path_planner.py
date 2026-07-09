@@ -41,9 +41,9 @@ class HumanPathPlanner(Node):
         )
 
         # Original spawn location
-        self.current_x = 0.8579
-        self.current_y = 2.4134
-        self.current_yaw = 0.0
+        self.current_x = -0.5924210548400879
+        self.current_y = 6.582104206085205
+        self.current_yaw = -1.57
 
         self.actor_pose_ready = False
         self.step_size = 0.25

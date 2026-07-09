@@ -44,7 +44,7 @@
       <path_topic>/cmd_path</path_topic>
 
       <animation>walking</animation>
-      <animation_factor>4.0</animation_factor>
+      <animation_factor>6.0</animation_factor>
 
       <linear_velocity>0.45</linear_velocity>
       <linear_tolerance>0.08</linear_tolerance>
