@@ -32,7 +32,7 @@ class HumanMarkerPublisher(Node):
     def actor_pose_callback(self, pose_msg):
         marker = Marker()
 
-        marker.header.frame_id = 'odom'
+        marker.header.frame_id = 'actor_odom'
         marker.header.stamp = self.get_clock().now().to_msg()
 
         marker.ns = 'walking_person_1'

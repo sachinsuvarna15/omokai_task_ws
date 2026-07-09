@@ -82,12 +82,12 @@ def generate_launch_description():
                 spawn_entity(
                     name='walking_person_1',
                     model_path=walking_actor,
-                    x=0.8579,
-                    y=2.4134,
+                    x=-0.5924210548400879,
+                    y=6.582104206085205,
                     z=1.03,
                     roll=0.0,
                     pitch=0.0,
-                    yaw=0.0
+                    yaw=-1.57
                 )
             ]
         ),
@@ -103,12 +103,12 @@ def generate_launch_description():
                 spawn_entity(
                     name='walking_person_collision_1',
                     model_path=human_collision_proxy,
-                    x=0.8579,
-                    y=2.4134,
+                    x=-0.5924210548400879,
+                    y=6.582104206085205,
                     z=0.85,
                     roll=0.0,
                     pitch=0.0,
-                    yaw=0.0
+                    yaw=-1.57
                 )
             ]
         ),
@@ -154,8 +154,8 @@ def generate_launch_description():
                 spawn_entity(
                     name='dry_bag_1',
                     model_path=dry_bag,
-                    x=-5.4794,
-                    y=-5.6306,
+                    x=-3.5534121990203857,
+                    y=-5.041897964477539,
                     z=0.08,
                     roll=0.0,
                     pitch=0.0,

@@ -136,13 +136,15 @@ def generate_launch_description():
 
     return LaunchDescription([
 
-        # Gazebo plugin paths
+        # ==================================================
+        # 1. ENVIRONMENT
+        # ==================================================
+
         SetEnvironmentVariable(
             name='GZ_SIM_SYSTEM_PLUGIN_PATH',
             value=system_plugin_path
         ),
 
-        # Gazebo model/resource paths
         SetEnvironmentVariable(
             name='GZ_SIM_RESOURCE_PATH',
             value=resource_path
@@ -154,91 +156,177 @@ def generate_launch_description():
         ),
 
         # ==================================================
-        # ROBOT MODEL FOR RVIZ
-        # ==================================================
-
-        Node(
-            package='robot_state_publisher',
-            executable='robot_state_publisher',
-            name='robot_state_publisher',
-            output='screen',
-            parameters=[
-                robot_description,
-                {'use_sim_time': True}
-            ]
-        ),
-
-        Node(
-            package='joint_state_publisher',
-            executable='joint_state_publisher',
-            name='joint_state_publisher',
-            output='screen',
-            parameters=[
-                {'use_sim_time': True}
-            ]
-        ),
-
-        Node(
-            package='omokai_navigation',
-            executable='odom_tf_broadcaster',
-            name='odom_tf_broadcaster',
-            output='screen',
-            parameters=[
-                {'use_sim_time': True}
-            ]
-        ),
-
-        # Camera TF for custom RGB-D camera on Burger
-        Node(
-            package='tf2_ros',
-            executable='static_transform_publisher',
-            name='camera_link_tf',
-            arguments=[
-                '0.12', '0.0', '0.16',
-                '0.0', '0.0', '0.0',
-                'base_link',
-                'camera_link'
-            ],
-            output='screen'
-        ),
-
-        Node(
-            package='tf2_ros',
-            executable='static_transform_publisher',
-            name='camera_optical_tf',
-            arguments=[
-                '0.0', '0.0', '0.0',
-                '-1.5708', '0.0', '-1.5708',
-                'camera_link',
-                'camera_optical_frame'
-            ],
-            output='screen'
-        ),
-
-        # ==================================================
-        # GAZEBO WORLD
+        # 2. GAZEBO WORLD
         # ==================================================
 
         ExecuteProcess(
-            cmd=['gz', 'sim', '-r', '-v', '4', world_file],
+            cmd=[
+                'gz',
+                'sim',
+                '-r',
+                '-v',
+                '2',
+                world_file
+            ],
             output='screen'
         ),
 
-        # Spawn custom TurtleBot3 Burger RGB-D Gazebo SDF
+        # ==================================================
+        # 3. ROS-GAZEBO BRIDGE
+        # Start early so /clock, /odom, /scan,
+        # /walking_person_1/pose and /human_actor/cmd_vel are available.
+        # ==================================================
+
         TimerAction(
-            period=20.0,
+            period=8.0,
+            actions=[
+                IncludeLaunchDescription(
+                    PythonLaunchDescriptionSource(
+                        bridge_launch
+                    )
+                )
+            ]
+        ),
+
+        # ==================================================
+        # 4. ROBOT MODEL FOR RVIZ
+        # These are ROS-side TF/model publishers.
+        # ==================================================
+
+        TimerAction(
+            period=10.0,
+            actions=[
+                Node(
+                    package='robot_state_publisher',
+                    executable='robot_state_publisher',
+                    name='robot_state_publisher',
+                    output='screen',
+                    parameters=[
+                        robot_description,
+                        {'use_sim_time': True}
+                    ]
+                ),
+
+                Node(
+                    package='joint_state_publisher',
+                    executable='joint_state_publisher',
+                    name='joint_state_publisher',
+                    output='screen',
+                    parameters=[
+                        {'use_sim_time': True}
+                    ]
+                ),
+
+                # Camera TF for custom RGB-D camera on Burger
+                Node(
+                    package='tf2_ros',
+                    executable='static_transform_publisher',
+                    name='camera_link_tf',
+                    arguments=[
+                        '0.12',
+                        '0.0',
+                        '0.16',
+                        '0.0',
+                        '0.0',
+                        '0.0',
+                        'base_link',
+                        'camera_link'
+                    ],
+                    output='screen'
+                ),
+
+                Node(
+                    package='tf2_ros',
+                    executable='static_transform_publisher',
+                    name='camera_optical_tf',
+                    arguments=[
+                        '0.0',
+                        '0.0',
+                        '0.0',
+                        '-1.5708',
+                        '0.0',
+                        '-1.5708',
+                        'camera_link',
+                        'camera_optical_frame'
+                    ],
+                    output='screen'
+                ),
+            ]
+        ),
+
+        # ==================================================
+        # 5. ODOM TF BROADCASTER
+        #
+        # Gazebo provides /odom.
+        # This node converts /odom into TF:
+        # odom -> base_footprint
+        #
+        # robot_state_publisher provides:
+        # base_footprint -> base_link -> base_scan
+        #
+        # This avoids using Gazebo /tf directly and keeps laser TF stable.
+        # ==================================================
+
+        TimerAction(
+            period=12.0,
+            actions=[
+                Node(
+                    package='omokai_navigation',
+                    executable='odom_tf_broadcaster',
+                    name='odom_tf_broadcaster',
+                    output='screen',
+                    parameters=[
+                        {'use_sim_time': True},
+                        {'odom_topic': '/odom'},
+                        {'odom_frame': 'odom'},
+                        {'base_frame': 'base_footprint'}
+                    ]
+                )
+            ]
+        ),
+
+        # ==================================================
+        # 5. BOOKSTORE OBJECTS + HUMAN ACTOR SPAWN
+        # walking_person_1 should come from this launch file.
+        # ==================================================
+
+        TimerAction(
+            period=18.0,
+            actions=[
+                IncludeLaunchDescription(
+                    PythonLaunchDescriptionSource(
+                        spawn_objects_launch
+                    )
+                )
+            ]
+        ),
+
+        # ==================================================
+        # 6. SPAWN CUSTOM TURTLEBOT3 BURGER RGB-D
+        # ==================================================
+
+        TimerAction(
+            period=22.0,
             actions=[
                 Node(
                     package='ros_gz_sim',
                     executable='create',
                     name='spawn_omokai_tb3_rgbd',
                     arguments=[
-                        '-world', 'default',
-                        '-file', robot_sdf,
-                        '-name', 'omokai_tb3_rgbd',
-                        '-x', '0.0',
-                        '-y', '0.0',
-                        '-z', '0.20'
+                        '-world',
+                        'default',
+                        '-file',
+                        robot_sdf,
+                        '-name',
+                        'omokai_tb3_rgbd',
+                        '-x',
+                        '-2.4569501876831055',
+                        '-y',
+                        '6.801538944244385',
+                        '-z',
+                        '0.20',
+                        '-Y',
+                        '-1.57'
                     ],
                     output='screen'
                 )
@@ -246,31 +334,64 @@ def generate_launch_description():
         ),
 
         # ==================================================
-        # HUMAN ACTOR CONTROL
+        # 7. HUMAN ACTOR CONTROL
+        # Start after actor spawn and bridge are available.
         # ==================================================
 
-        Node(
-            package='omokai_navigation',
-            executable='human_astar_planner',
-            name='human_astar_planner',
-            output='screen',
-            parameters=[
-                {'use_sim_time': True}
+        TimerAction(
+            period=28.0,
+            actions=[
+                Node(
+                    package='omokai_navigation',
+                    executable='human_goal_frame_adapter',
+                    name='human_goal_frame_adapter',
+                    output='screen',
+                    parameters=[
+                        {'use_sim_time': True}
+                    ]
+                ),
+
+                Node(
+                    package='omokai_navigation',
+                    executable='human_actor_tf_broadcaster',
+                    name='human_actor_tf_broadcaster',
+                    output='screen',
+                    parameters=[
+                        {'use_sim_time': True}
+                    ]
+                ),
+
+                Node(
+                    package='omokai_navigation',
+                    executable='human_astar_planner',
+                    name='human_astar_planner',
+                    output='screen',
+                    parameters=[
+                        {'use_sim_time': True}
+                    ],
+                    remappings=[
+                        ('/human/goal_pose', '/human/goal_pose_actor_odom')
+                    ]
+                ),
+
+                Node(
+                    package='omokai_navigation',
+                    executable='human_pure_pursuit_controller',
+                    name='human_pure_pursuit_controller',
+                    output='screen',
+                    parameters=[
+                        {'use_sim_time': True}
+                    ]
+                ),
             ]
         ),
 
-        Node(
-            package='omokai_navigation',
-            executable='human_pure_pursuit_controller',
-            name='human_pure_pursuit_controller',
-            output='screen',
-            parameters=[
-                {'use_sim_time': True}
-            ]
-        ),
+        # ==================================================
+        # 8. HUMAN MARKER
+        # ==================================================
 
         TimerAction(
-            period=12.0,
+            period=32.0,
             actions=[
                 Node(
                     package='omokai_navigation',
@@ -284,8 +405,13 @@ def generate_launch_description():
             ]
         ),
 
+        # ==================================================
+        # 9. BOOKSTORE DYNAMIC OBJECT TRACKER
+        # Start last, after objects are spawned.
+        # ==================================================
+
         TimerAction(
-            period=35.0,
+            period=38.0,
             actions=[
                 Node(
                     package='omokai_navigation',
@@ -293,30 +419,9 @@ def generate_launch_description():
                     name='bookstore_dynamic_object_tracker',
                     output='screen',
                     parameters=[
-                        {'frame_id': 'odom'},
+                        {'frame_id': 'actor_odom'},
                         {'use_sim_time': True}
                     ]
-                )
-            ]
-        ),
-
-        # ==================================================
-        # ROS-GAZEBO BRIDGE
-        # ==================================================
-
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(bridge_launch)
-        ),
-
-        # ==================================================
-        # BOOKSTORE OBJECTS + HUMAN ACTOR SPAWN
-        # ==================================================
-
-        TimerAction(
-            period=10.0,
-            actions=[
-                IncludeLaunchDescription(
-                    PythonLaunchDescriptionSource(spawn_objects_launch)
                 )
             ]
         ),

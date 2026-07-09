@@ -37,6 +37,8 @@ setup(
         	'odom_tf_broadcaster = omokai_navigation.odom_tf_broadcaster:main',
         	'human_astar_planner = omokai_navigation.human_astar_planner:main',
         	'human_pure_pursuit_controller = omokai_navigation.human_pure_pursuit_controller:main',
+        	'human_goal_frame_adapter = omokai_navigation.human_goal_frame_adapter:main',
+        	'human_actor_tf_broadcaster = omokai_navigation.human_actor_tf_broadcaster:main',
         ],
     },
 )

@@ -19,7 +19,6 @@ def generate_launch_description():
                 # Robot state and sensors
                 '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
                 '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
-                '/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
 
                 # Gazebo object/world poses
                 '/world/default/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',

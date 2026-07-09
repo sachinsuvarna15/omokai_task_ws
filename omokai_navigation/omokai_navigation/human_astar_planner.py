@@ -403,7 +403,7 @@ class HumanAStarPlanner(Node):
         path_msg = Path()
 
         path_msg.header.stamp = self.get_clock().now().to_msg()
-        path_msg.header.frame_id = 'odom'
+        path_msg.header.frame_id = 'actor_odom'
 
         for x, y in path_points:
             pose = PoseStamped()
@@ -424,7 +424,7 @@ class HumanAStarPlanner(Node):
 
         marker = Marker()
 
-        marker.header.frame_id = 'odom'
+        marker.header.frame_id = 'actor_odom'
         marker.header.stamp = self.get_clock().now().to_msg()
 
         marker.ns = 'human_goal'
