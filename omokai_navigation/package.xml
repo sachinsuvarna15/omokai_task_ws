@@ -1,18 +1,163 @@
 <?xml version="1.0"?>
-<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+
+<?xml-model
+  href="http://download.ros.org/schema/package_format3.xsd"
+  schematypens="http://www.w3.org/2001/XMLSchema"?>
+
 <package format="3">
+
   <name>omokai_navigation</name>
+
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
-  <maintainer email="sachinsuvarna155@gmail.com">sachin</maintainer>
-  <license>TODO: License declaration</license>
+
+  <description>
+    Navigation package for the Omokai project, including
+    human A* path planning, pure pursuit control,
+    TF broadcasting, and 3D LiDAR-based occupancy grid generation.
+  </description>
+
+  <maintainer email="sachinsuvarna155@gmail.com">
+    sachin
+  </maintainer>
+
+  <license>Apache-2.0</license>
+
+
+  <!-- ==================================================
+       ROS 2 PYTHON CLIENT LIBRARY
+       ================================================== -->
+
+  <exec_depend>rclpy</exec_depend>
+
+
+  <!-- ==================================================
+       MESSAGE DEPENDENCIES
+       ================================================== -->
+
+  <!--
+  Used for:
+
+      Pose
+      PoseStamped
+      Twist
+      TransformStamped
+  -->
+
+  <exec_depend>geometry_msgs</exec_depend>
+
+
+  <!--
+  Used for:
+
+      OccupancyGrid
+      Path
+  -->
+
+  <exec_depend>nav_msgs</exec_depend>
+
+
+  <!--
+  Used for:
+
+      PointCloud2
+      LaserScan
+  -->
+
+  <exec_depend>sensor_msgs</exec_depend>
+
+
+  <!--
+  Used for:
+
+      Reading PointCloud2:
+          point_cloud2.read_points()
+
+      Creating filtered PointCloud2:
+          point_cloud2.create_cloud_xyz32()
+  -->
+
+  <exec_depend>sensor_msgs_py</exec_depend>
+
+
+  <!--
+  Used for:
+
+      Header
+
+  Required when publishing:
+      /human/points_filtered
+  -->
+
+  <exec_depend>std_msgs</exec_depend>
+
+
+  <!--
+  Used for:
+
+      Marker
+
+  Human goal visualization and other RViz markers.
+  -->
+
+  <exec_depend>visualization_msgs</exec_depend>
+
+
+  <!-- ==================================================
+       TF DEPENDENCIES
+       ==================================================
+
+       Used for:
+
+           Buffer
+           TransformListener
+           TransformBroadcaster
+           StaticTransformBroadcaster
+       ================================================== -->
+
+  <exec_depend>tf2_ros</exec_depend>
+  
+  <exec_depend>nav2_msgs</exec_depend>
+
+  <exec_depend>nav2_planner</exec_depend>
+
+  <exec_depend>nav2_controller</exec_depend>
+
+  <exec_depend>nav2_bt_navigator</exec_depend>
+
+  <exec_depend>nav2_smac_planner</exec_depend>
+
+  <exec_depend>nav2_mppi_controller</exec_depend>
+
+  <exec_depend>nav2_smoother</exec_depend>
+
+  <exec_depend>nav2_velocity_smoother</exec_depend>
+
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+
+  <exec_depend>nav2_costmap_2d</exec_depend>
+
+
+  <!-- ==================================================
+       TEST DEPENDENCIES
+       ================================================== -->
 
   <test_depend>ament_copyright</test_depend>
+
   <test_depend>ament_flake8</test_depend>
+
   <test_depend>ament_pep257</test_depend>
+
   <test_depend>python3-pytest</test_depend>
 
+
+  <!-- ==================================================
+       BUILD TYPE
+       ================================================== -->
+
   <export>
+
     <build_type>ament_python</build_type>
+
   </export>
+
 </package>

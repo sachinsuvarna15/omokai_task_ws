@@ -41,6 +41,13 @@
     	
     	<actor_name>walking_person_1</actor_name>
     	<pose_topic>/walking_person_1/pose</pose_topic>
+    	<update_rate>30.0</update_rate>
+    </plugin>
+    
+    <plugin
+    	filename="libomokai_bookstore_object_pose_publisher_system.so"
+    	name="omokai::sim::BookstoreObjectPosePublisherSystem">
+    	<update_rate>10.0</update_rate>
     </plugin>
     
     <plugin filename="gz-sim-physics-system"

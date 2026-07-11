@@ -14,6 +14,7 @@ setup(
         ('share/' + package_name, ['package.xml']),
         (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
         (os.path.join('share', package_name, 'config'), glob('config/*')),
+        (os.path.join('share', package_name, 'behavior_trees'), glob('behavior_trees/*.xml')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -39,6 +40,9 @@ setup(
         	'human_pure_pursuit_controller = omokai_navigation.human_pure_pursuit_controller:main',
         	'human_goal_frame_adapter = omokai_navigation.human_goal_frame_adapter:main',
         	'human_actor_tf_broadcaster = omokai_navigation.human_actor_tf_broadcaster:main',
+        	'human_occupancy_grid = omokai_navigation.human_occupancy_grid:main',
+        	'human_actor_odom_publisher = omokai_navigation.human_actor_odom_publisher:main',
+        	'human_nav2_goal_bridge = omokai_navigation.human_nav2_goal_bridge:main',
         ],
     },
 )

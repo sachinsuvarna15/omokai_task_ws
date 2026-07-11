@@ -1,52 +1,304 @@
 <?xml version="1.0" ?>
+
 <sdf version="1.7">
 
   <model name="human_collision_proxy">
 
+    <!-- ==================================================
+         MODEL SETTINGS
+         ================================================== -->
+
     <static>false</static>
+
     <self_collide>false</self_collide>
+
     <allow_auto_disable>false</allow_auto_disable>
+
+
+    <!-- ==================================================
+         HUMAN PHYSICAL BODY
+         ================================================== -->
 
     <link name="body">
 
       <gravity>false</gravity>
 
+
+      <!-- ==================================================
+           INERTIAL
+           ================================================== -->
+
       <inertial>
+
         <mass>20.0</mass>
+
         <inertia>
+
           <ixx>1.0</ixx>
           <iyy>1.0</iyy>
           <izz>1.0</izz>
+
           <ixy>0.0</ixy>
           <ixz>0.0</ixz>
           <iyz>0.0</iyz>
+
         </inertia>
+
       </inertial>
 
+
+      <!-- ==================================================
+           HUMAN COLLISION BODY
+
+           Radius:
+               0.38 m
+
+           Height:
+               1.70 m
+
+           Purpose:
+               Gives the actor a physical body representation.
+
+           Important:
+               LiDAR and collision have different purposes.
+
+               Collision:
+                   physical body representation
+
+               3D LiDAR:
+                   obstacle perception
+           ================================================== -->
+
       <collision name="collision">
+
         <geometry>
+
           <cylinder>
+
             <radius>0.38</radius>
+
             <length>1.70</length>
+
           </cylinder>
+
         </geometry>
+
       </collision>
 
-      <!-- Almost invisible visual, useful only for debugging in Gazebo -->
-      <visual name="debug_visual">
-        <transparency>0.95</transparency>
-        <cast_shadows>false</cast_shadows>
-        <geometry>
-          <cylinder>
-            <radius>0.38</radius>
-            <length>1.70</length>
-          </cylinder>
-        </geometry>
-        <material>
-          <ambient>0.0 0.0 1.0 0.05</ambient>
-          <diffuse>0.0 0.0 1.0 0.05</diffuse>
-        </material>
-      </visual>
+
+      <!-- ==================================================
+           HUMAN 3D GPU LIDAR
+           ==================================================
+
+           PURPOSE:
+
+           Detect obstacles at multiple heights:
+
+               - small ground objects
+               - TurtleBot
+               - bags
+               - boxes
+               - cylinders
+               - desk stands
+               - desk tops / undersides
+               - shelves
+               - walls
+               - dynamic obstacles
+
+           The resulting 3D PointCloud2 will later be
+           projected into the human 2D occupancy grid.
+
+           ==================================================
+
+           SENSOR MOUNTING POSITION
+
+           Proxy spawn height:
+               z = 0.85 m
+
+           Sensor local position:
+               x = 0.42 m
+               y = 0.00 m
+               z = -0.40 m
+
+           Approximate world sensor height:
+
+               0.85 - 0.40
+               = 0.45 m
+
+           So the sensor is approximately 45 cm above ground.
+
+           The x = 0.42 m forward offset places the sensor
+           slightly outside the 0.38 m collision-cylinder
+           radius, reducing self-detection.
+
+           ==================================================
+
+           HORIZONTAL COVERAGE:
+
+               Full 360 degrees
+
+               -180° to +180°
+
+           ==================================================
+
+           VERTICAL COVERAGE:
+
+               -45° to +55°
+
+           This allows:
+
+               Downward rays:
+                   small floor obstacles
+
+               Horizontal rays:
+                   robot, walls, shelves
+
+               Upward rays:
+                   desk tops, counters, furniture
+
+           ================================================== -->
+
+      <sensor
+        name="human_3d_lidar"
+        type="gpu_lidar">
+
+        <!-- ==================================================
+             SENSOR POSE RELATIVE TO BODY LINK
+             ================================================== -->
+
+        <pose>0.42 0 -0.40 0 0 0</pose>
+
+
+        <!-- ==================================================
+             BASE GAZEBO TOPIC
+
+             Gazebo should provide:
+
+                 /human/scan
+
+             and point cloud:
+
+                 /human/scan/points
+             ================================================== -->
+
+        <topic>/human/scan</topic>
+
+
+        <!-- ==================================================
+             UPDATE RATE
+             ================================================== -->
+
+        <update_rate>10.0</update_rate>
+
+
+        <!-- ==================================================
+             SENSOR ENABLED
+             ================================================== -->
+
+        <always_on>true</always_on>
+
+
+        <!-- ==================================================
+             VISUALIZE SENSOR IN GAZEBO
+
+             Keep true while testing.
+             Later it can be changed to false.
+             ================================================== -->
+
+        <visualize>true</visualize>
+
+
+        <!-- ==================================================
+             3D LIDAR RAY CONFIGURATION
+             ================================================== -->
+
+        <ray>
+
+          <scan>
+
+
+            <!-- ==============================================
+                 HORIZONTAL SCAN
+
+                 Full 360-degree horizontal coverage.
+
+                 720 samples:
+                     approximately 0.5-degree spacing.
+                 ============================================== -->
+
+            <horizontal>
+
+              <samples>360</samples>
+
+              <resolution>1</resolution>
+
+              <!-- -180 degrees -->
+
+              <min_angle>-3.141592653589793</min_angle>
+
+              <!-- +180 degrees -->
+
+              <max_angle>3.141592653589793</max_angle>
+
+            </horizontal>
+
+
+            <!-- ==============================================
+                 VERTICAL SCAN
+
+                 32 vertical layers.
+
+                 Minimum:
+                     -45 degrees
+
+                 Maximum:
+                     +55 degrees
+
+                 This creates a real multi-layer 3D scan.
+                 ============================================== -->
+
+            <vertical>
+
+              <samples>16</samples>
+
+              <resolution>1</resolution>
+
+              <!-- -45 degrees -->
+
+              <min_angle>-0.78539816339</min_angle>
+
+              <!-- +55 degrees -->
+
+              <max_angle>0.95993108860</max_angle>
+
+            </vertical>
+
+          </scan>
+
+
+          <!-- ==================================================
+               SENSOR RANGE
+               ================================================== -->
+
+          <range>
+
+            <!-- Ignore points closer than 20 cm -->
+
+            <min>0.20</min>
+
+            <!-- Maximum detection distance -->
+
+            <max>12.0</max>
+
+            <!-- Range resolution -->
+
+            <resolution>0.01</resolution>
+
+          </range>
+
+        </ray>
+
+      </sensor>
 
     </link>
 

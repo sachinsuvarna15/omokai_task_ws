@@ -1,0 +1,58 @@
+<?xml version="1.0"?>
+
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+
+  <BehaviorTree ID="MainTree">
+
+    <PipelineSequence name="HumanNavigationPipeline">
+
+      <!-- ================================================
+           GLOBAL REPLANNING AT 0.5 HZ
+           ONE NEW PATH EVERY 2 SECONDS
+           ================================================ -->
+
+      <RateController hz="0.5">
+
+        <Sequence name="ComputeAndSmoothHumanPath">
+
+          <!-- ============================================
+               SMAC PLANNER 2D
+               ============================================ -->
+
+          <ComputePathToPose
+            goal="{goal}"
+            path="{raw_path}"
+            planner_id="GridBased"
+            error_code_id="{compute_path_error_code}"/>
+
+
+          <!-- ============================================
+               SIMPLE SMOOTHER
+               ============================================ -->
+
+          <SmoothPath
+            unsmoothed_path="{raw_path}"
+            smoothed_path="{smoothed_path}"
+            smoother_id="SimpleSmoother"
+            error_code_id="{smoother_error_code}"/>
+
+        </Sequence>
+
+      </RateController>
+
+
+      <!-- ================================================
+           MPPI LOCAL CONTROLLER
+           ================================================ -->
+
+      <FollowPath
+        path="{smoothed_path}"
+        controller_id="FollowPath"
+        goal_checker_id="goal_checker"
+        error_code_id="{follow_path_error_code}"/>
+
+    </PipelineSequence>
+
+  </BehaviorTree>
+
+</root>

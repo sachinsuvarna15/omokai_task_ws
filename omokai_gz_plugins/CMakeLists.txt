@@ -13,7 +13,10 @@ find_package(gz-math7 REQUIRED)
 find_package(gz-transport13 REQUIRED)
 find_package(gz-msgs10 REQUIRED)
 
+# ============================================================
 # Actor controller plugin
+# ============================================================
+
 add_library(omokai_actor_controller_system SHARED
   src/actor_controller_system.cpp
 )
@@ -26,7 +29,10 @@ target_link_libraries(omokai_actor_controller_system
   gz-msgs10::gz-msgs10
 )
 
+# ============================================================
 # Human proxy controller plugin
+# ============================================================
+
 add_library(omokai_human_proxy_controller SHARED
   src/human_proxy_controller_system.cpp
 )
@@ -39,12 +45,9 @@ target_link_libraries(omokai_human_proxy_controller
   gz-msgs10::gz-msgs10
 )
 
-install(
-  TARGETS
-    omokai_actor_controller_system
-    omokai_human_proxy_controller
-  LIBRARY DESTINATION lib
-)
+# ============================================================
+# Animated actor pose publisher
+# ============================================================
 
 add_library(omokai_actor_pose_publisher_system SHARED
   src/actor_pose_publisher_system.cpp
@@ -53,14 +56,30 @@ add_library(omokai_actor_pose_publisher_system SHARED
 target_link_libraries(omokai_actor_pose_publisher_system
   gz-sim8::gz-sim8
   gz-plugin2::gz-plugin2
+  gz-math7::gz-math7
   gz-transport13::gz-transport13
   gz-msgs10::gz-msgs10
 )
 
-install(
-  TARGETS omokai_actor_pose_publisher_system
-  DESTINATION lib
+# ============================================================
+# Bookstore tracked-object pose publisher
+# ============================================================
+
+add_library(omokai_bookstore_object_pose_publisher_system SHARED
+  src/bookstore_object_pose_publisher_system.cpp
 )
+
+target_link_libraries(omokai_bookstore_object_pose_publisher_system
+  gz-sim8::gz-sim8
+  gz-plugin2::gz-plugin2
+  gz-math7::gz-math7
+  gz-transport13::gz-transport13
+  gz-msgs10::gz-msgs10
+)
+
+# ============================================================
+# Human collision proxy system
+# ============================================================
 
 add_library(omokai_human_collision_proxy_system SHARED
   src/human_collision_proxy_system.cpp
@@ -71,10 +90,9 @@ target_link_libraries(omokai_human_collision_proxy_system
   gz-plugin2::gz-plugin2
 )
 
-install(
-  TARGETS omokai_human_collision_proxy_system
-  DESTINATION lib
-)
+# ============================================================
+# Robot pose guard system
+# ============================================================
 
 add_library(omokai_robot_pose_guard_system SHARED
   src/robot_pose_guard_system.cpp
@@ -85,10 +103,9 @@ target_link_libraries(omokai_robot_pose_guard_system
   gz-plugin2::gz-plugin2
 )
 
-install(
-  TARGETS omokai_robot_pose_guard_system
-  DESTINATION lib
-)
+# ============================================================
+# World pose lock system
+# ============================================================
 
 add_library(omokai_world_pose_lock_system SHARED
   src/world_pose_lock_system.cpp
@@ -99,9 +116,20 @@ target_link_libraries(omokai_world_pose_lock_system
   gz-plugin2::gz-plugin2
 )
 
+# ============================================================
+# Install all Gazebo system plugins
+# ============================================================
+
 install(
-  TARGETS omokai_world_pose_lock_system
-  DESTINATION lib
+  TARGETS
+    omokai_actor_controller_system
+    omokai_human_proxy_controller
+    omokai_actor_pose_publisher_system
+    omokai_bookstore_object_pose_publisher_system
+    omokai_human_collision_proxy_system
+    omokai_robot_pose_guard_system
+    omokai_world_pose_lock_system
+  LIBRARY DESTINATION lib
 )
 
 ament_package()

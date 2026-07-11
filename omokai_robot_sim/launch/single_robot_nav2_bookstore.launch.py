@@ -1,23 +1,50 @@
+#!/usr/bin/env python3
+
 import os
 
 from launch import LaunchDescription
 from launch.actions import (
     IncludeLaunchDescription,
-    ExecuteProcess,
-    RegisterEventHandler,
+    TimerAction,
 )
-from launch.event_handlers import OnProcessExit
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+
+from launch.launch_description_sources import (
+    PythonLaunchDescriptionSource,
+)
+
 from launch_ros.actions import Node
-from ament_index_python.packages import get_package_share_directory
+
+from ament_index_python.packages import (
+    get_package_share_directory,
+)
 
 
 def generate_launch_description():
 
     home = os.path.expanduser('~')
 
+
     # ==================================================
-    # PATHS
+    # PACKAGE PATHS
+    # ==================================================
+
+    omokai_navigation_share = (
+        get_package_share_directory(
+            'omokai_navigation'
+        )
+    )
+
+
+    nav2_launch_dir = os.path.join(
+        get_package_share_directory(
+            'nav2_bringup'
+        ),
+        'launch'
+    )
+
+
+    # ==================================================
+    # BOOKSTORE SIMULATION LAUNCH
     # ==================================================
 
     single_robot_bookstore_launch = os.path.join(
@@ -29,15 +56,10 @@ def generate_launch_description():
         'single_robot_bookstore.launch.py'
     )
 
-    nav2_launch_dir = os.path.join(
-        get_package_share_directory('nav2_bringup'),
-        'launch'
-    )
 
-    localization_launch = os.path.join(
-        nav2_launch_dir,
-        'localization_launch.py'
-    )
+    # ==================================================
+    # ROBOT MAP
+    # ==================================================
 
     map_yaml = os.path.join(
         home,
@@ -48,7 +70,12 @@ def generate_launch_description():
         'aws_bookstore_map.yaml'
     )
 
-    nav2_params = os.path.join(
+
+    # ==================================================
+    # ROBOT NAV2 PARAMETERS
+    # ==================================================
+
+    robot_nav2_params = os.path.join(
         home,
         'omokai_ws',
         'src',
@@ -56,6 +83,33 @@ def generate_launch_description():
         'config',
         'nav2_params.yaml'
     )
+
+
+    # ==================================================
+    # HUMAN NAV2 PARAMETERS
+    # ==================================================
+
+    human_nav2_params = os.path.join(
+        omokai_navigation_share,
+        'config',
+        'human_nav2_params.yaml'
+    )
+
+
+    # ==================================================
+    # HUMAN NAV2 BEHAVIOR TREE
+    # ==================================================
+
+    human_bt_xml = os.path.join(
+        omokai_navigation_share,
+        'behavior_trees',
+        'human_nav2_smooth_replanning.xml'
+    )
+
+
+    # ==================================================
+    # RVIZ CONFIG
+    # ==================================================
 
     rviz_config = os.path.join(
         home,
@@ -66,362 +120,533 @@ def generate_launch_description():
         'single_robot_nav2_bookstore.rviz'
     )
 
+
     # ==================================================
-    # 1. BASE SIMULATION
+    # STANDARD ROBOT NAV2 LAUNCH FILES
     # ==================================================
 
-    base_simulation = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            single_robot_bookstore_launch
-        )
+    localization_launch = os.path.join(
+        nav2_launch_dir,
+        'localization_launch.py'
     )
 
-    # ==================================================
-    # 2. WAIT UNTIL ROBOT IS READY
-    # ==================================================
 
-    wait_for_robot_ready = ExecuteProcess(
-        cmd=[
-            'bash',
-            '-lc',
-            '''
-            echo "[WAIT] Waiting for robot topics and TF..."
-
-            until ros2 topic echo /scan --once --qos-reliability best_effort > /dev/null 2>&1; do
-                echo "[WAIT] Waiting for /scan..."
-                sleep 1
-            done
-
-            echo "[OK] /scan is publishing"
-
-            until ros2 topic echo /odom --once > /dev/null 2>&1; do
-                echo "[WAIT] Waiting for /odom..."
-                sleep 1
-            done
-
-            echo "[OK] /odom is publishing"
-
-            until timeout 3s ros2 run tf2_ros tf2_echo odom base_footprint 2>/dev/null | grep -q "Translation:"; do
-                echo "[WAIT] Waiting for TF odom -> base_footprint..."
-                sleep 1
-            done
-
-            echo "[OK] Robot ready: /scan, /odom, and odom -> base_footprint are available"
-            '''
-        ],
-        output='screen'
+    navigation_launch = os.path.join(
+        nav2_launch_dir,
+        'navigation_launch.py'
     )
 
-    # ==================================================
-    # 3. LOCALIZATION
-    # ==================================================
-
-    localization = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            localization_launch
-        ),
-        launch_arguments={
-            'map': map_yaml,
-            'use_sim_time': 'true',
-            'params_file': nav2_params,
-            'autostart': 'true'
-        }.items()
-    )
 
     # ==================================================
-    # 4. WAIT UNTIL LOCALIZATION NODES ARE READY
+    # HUMAN NAV2 NAMESPACE
+    # ==================================================
+
+    human_nav_namespace = 'human_nav2'
+
+
+    # ==================================================
+    # HUMAN ACTOR ODOMETRY
     #
-    # Important:
-    # This does NOT wait for map -> odom.
-    # map -> odom appears only after manual 2D Pose Estimate.
-    # ==================================================
-
-    wait_for_localization_ready = ExecuteProcess(
-        cmd=[
-            'bash',
-            '-lc',
-            '''
-            echo "[WAIT] Waiting for localization nodes..."
-
-            until ros2 lifecycle get /map_server 2>/dev/null | grep -q "active"; do
-                echo "[WAIT] Waiting for /map_server active..."
-                sleep 1
-            done
-
-            echo "[OK] /map_server active"
-
-            until ros2 lifecycle get /amcl 2>/dev/null | grep -q "active"; do
-                echo "[WAIT] Waiting for /amcl active..."
-                sleep 1
-            done
-
-            echo "[OK] /amcl active"
-
-            until ros2 topic echo /map --once --qos-durability transient_local --qos-reliability reliable > /dev/null 2>&1; do
-                echo "[WAIT] Waiting for /map..."
-                sleep 1
-            done
-
-            echo "[OK] /map is publishing"
-            echo "[ACTION REQUIRED] RViz will open now. Use 2D Pose Estimate to set the robot initial pose."
-            '''
-        ],
-        output='screen'
-    )
-
-    # ==================================================
-    # 5. RVIZ EARLY
+    # Input:
+    #     /walking_person_1/pose
     #
-    # RViz must open before waiting for map -> odom,
-    # because user needs to manually publish /initialpose.
-    # ==================================================
-
-    rviz = Node(
-        package='rviz2',
-        executable='rviz2',
-        output='screen',
-        parameters=[
-            {'use_sim_time': True}
-        ],
-        arguments=[
-            '-d',
-            rviz_config
-        ]
-    )
-
-    # ==================================================
-    # 6. WAIT FOR MANUAL INITIAL POSE
+    # Output:
+    #     /human/odom
     #
-    # User clicks 2D Pose Estimate in RViz.
-    # Then AMCL publishes map -> odom.
+    # No TF is published here.
+    #
+    # TF remains owned by:
+    #
+    #     human_actor_tf_broadcaster
     # ==================================================
 
-    wait_for_manual_initial_pose = ExecuteProcess(
-        cmd=[
-            'bash',
-            '-lc',
-            '''
-            echo "[WAIT] Waiting for manual initial pose..."
-            echo "[ACTION REQUIRED] In RViz:"
-            echo "  1. Set Fixed Frame = map"
-            echo "  2. Click 2D Pose Estimate"
-            echo "  3. Click on the robot's real position and drag heading direction"
+    human_actor_odom_publisher = Node(
 
-            until timeout 3s ros2 run tf2_ros tf2_echo map odom 2>/dev/null | grep -q "Translation:"; do
-                echo "[WAIT] Waiting for TF map -> odom after manual 2D Pose Estimate..."
-                sleep 1
-            done
+        package='omokai_navigation',
 
-            echo "[OK] Manual initial pose received. TF map -> odom is available."
-            '''
-        ],
-        output='screen'
-    )
+        executable='human_actor_odom_publisher',
 
-    # ==================================================
-    # 7. NAV2 CORE NODES
-    # ==================================================
+        name='human_actor_odom_publisher',
 
-    controller_server = Node(
-        package='nav2_controller',
-        executable='controller_server',
-        name='controller_server',
         output='screen',
+
         parameters=[
-            nav2_params,
-            {'use_sim_time': True}
-        ]
-    )
-
-    planner_server = Node(
-        package='nav2_planner',
-        executable='planner_server',
-        name='planner_server',
-        output='screen',
-        parameters=[
-            nav2_params,
-            {'use_sim_time': True}
-        ]
-    )
-
-    behavior_server = Node(
-        package='nav2_behaviors',
-        executable='behavior_server',
-        name='behavior_server',
-        output='screen',
-        parameters=[
-            nav2_params,
-            {'use_sim_time': True}
-        ]
-    )
-
-    bt_navigator = Node(
-        package='nav2_bt_navigator',
-        executable='bt_navigator',
-        name='bt_navigator',
-        output='screen',
-        parameters=[
-            nav2_params,
-            {'use_sim_time': True}
-        ]
-    )
-
-    # ==================================================
-    # 8. WAIT UNTIL NAV2 NODES EXIST
-    # ==================================================
-
-    wait_for_nav2_nodes = ExecuteProcess(
-        cmd=[
-            'bash',
-            '-lc',
-            '''
-            echo "[WAIT] Waiting for Nav2 core nodes..."
-
-            until ros2 node list | grep -q "^/controller_server$"; do
-                echo "[WAIT] Waiting for /controller_server..."
-                sleep 1
-            done
-
-            until ros2 node list | grep -q "^/planner_server$"; do
-                echo "[WAIT] Waiting for /planner_server..."
-                sleep 1
-            done
-
-            until ros2 node list | grep -q "^/behavior_server$"; do
-                echo "[WAIT] Waiting for /behavior_server..."
-                sleep 1
-            done
-
-            until ros2 node list | grep -q "^/bt_navigator$"; do
-                echo "[WAIT] Waiting for /bt_navigator..."
-                sleep 1
-            done
-
-            echo "[OK] Nav2 core nodes exist"
-            '''
-        ],
-        output='screen'
-    )
-
-    # ==================================================
-    # 9. NAVIGATION LIFECYCLE MANAGER
-    # ==================================================
-
-    lifecycle_manager_navigation = Node(
-        package='nav2_lifecycle_manager',
-        executable='lifecycle_manager',
-        name='lifecycle_manager_navigation',
-        output='screen',
-        parameters=[
-            {'use_sim_time': True},
-            {'autostart': True},
-            {'bond_timeout': 4.0},
             {
-                'node_names': [
-                    'controller_server',
-                    'planner_server',
-                    'behavior_server',
-                    'bt_navigator'
-                ]
+                'use_sim_time': True
             }
         ]
     )
 
+
     # ==================================================
-    # 10. WAIT UNTIL NAV2 ACTIVE
+    # HUMAN SMAC PLANNER SERVER
     # ==================================================
 
-    wait_for_nav2_active = ExecuteProcess(
-        cmd=[
-            'bash',
-            '-lc',
-            '''
-            echo "[WAIT] Waiting for Nav2 lifecycle nodes to become active..."
+    human_planner_server = Node(
 
-            until ros2 lifecycle get /controller_server 2>/dev/null | grep -q "active"; do
-                echo "[WAIT] Waiting for /controller_server active..."
-                sleep 1
-            done
+        package='nav2_planner',
 
-            until ros2 lifecycle get /planner_server 2>/dev/null | grep -q "active"; do
-                echo "[WAIT] Waiting for /planner_server active..."
-                sleep 1
-            done
+        executable='planner_server',
 
-            until ros2 lifecycle get /behavior_server 2>/dev/null | grep -q "active"; do
-                echo "[WAIT] Waiting for /behavior_server active..."
-                sleep 1
-            done
+        namespace=human_nav_namespace,
 
-            until ros2 lifecycle get /bt_navigator 2>/dev/null | grep -q "active"; do
-                echo "[WAIT] Waiting for /bt_navigator active..."
-                sleep 1
-            done
+        name='planner_server',
 
-            echo "[OK] Nav2 is active. You can now send Nav2 goals from RViz."
-            '''
+        output='screen',
+
+        parameters=[
+            human_nav2_params
+        ]
+    )
+
+
+    # ==================================================
+    # HUMAN SMOOTHER SERVER
+    #
+    # Plugin:
+    #
+    #     SimpleSmoother
+    # ==================================================
+
+    human_smoother_server = Node(
+
+        package='nav2_smoother',
+
+        executable='smoother_server',
+
+        namespace=human_nav_namespace,
+
+        name='smoother_server',
+
+        output='screen',
+
+        parameters=[
+            human_nav2_params
+        ]
+    )
+
+
+    # ==================================================
+    # HUMAN MPPI CONTROLLER SERVER
+    #
+    # Raw MPPI command:
+    #
+    #     /human_nav2/cmd_vel_nav
+    #
+    # This does NOT directly command the actor.
+    # ==================================================
+
+    human_controller_server = Node(
+
+        package='nav2_controller',
+
+        executable='controller_server',
+
+        namespace=human_nav_namespace,
+
+        name='controller_server',
+
+        output='screen',
+
+        parameters=[
+            human_nav2_params
         ],
-        output='screen'
+
+        remappings=[
+            (
+                'cmd_vel',
+                'cmd_vel_nav'
+            )
+        ]
     )
+
 
     # ==================================================
-    # EVENT-DRIVEN STARTUP CHAIN
+    # HUMAN BT NAVIGATOR
+    #
+    # Pipeline:
+    #
+    #     SmacPlanner2D
+    #          ↓
+    #     SimpleSmoother
+    #          ↓
+    #     MPPI
+    #
+    # Global replanning:
+    #
+    #     1 Hz
     # ==================================================
 
-    start_localization_after_robot_ready = RegisterEventHandler(
-        OnProcessExit(
-            target_action=wait_for_robot_ready,
-            on_exit=[
-                localization,
-                wait_for_localization_ready
-            ]
-        )
+    human_bt_navigator = Node(
+
+        package='nav2_bt_navigator',
+
+        executable='bt_navigator',
+
+        namespace=human_nav_namespace,
+
+        name='bt_navigator',
+
+        output='screen',
+
+        parameters=[
+
+            human_nav2_params,
+
+            {
+                'default_nav_to_pose_bt_xml':
+                    human_bt_xml
+            }
+        ]
     )
 
-    start_rviz_and_wait_for_pose = RegisterEventHandler(
-        OnProcessExit(
-            target_action=wait_for_localization_ready,
-            on_exit=[
-                rviz,
-                wait_for_manual_initial_pose
-            ]
-        )
+
+    # ==================================================
+    # HUMAN VELOCITY SMOOTHER
+    #
+    # Input:
+    #
+    #     /human_nav2/cmd_vel_nav
+    #
+    # Output:
+    #
+    #     /human_actor/cmd_vel
+    #
+    # This is the ONLY navigation node that should
+    # directly command the Gazebo actor.
+    # ==================================================
+
+    human_velocity_smoother = Node(
+
+        package='nav2_velocity_smoother',
+
+        executable='velocity_smoother',
+
+        namespace=human_nav_namespace,
+
+        name='velocity_smoother',
+
+        output='screen',
+
+        parameters=[
+            human_nav2_params
+        ],
+
+        remappings=[
+
+            (
+                'cmd_vel',
+                'cmd_vel_nav'
+            ),
+
+            (
+                'cmd_vel_smoothed',
+                '/human_actor/cmd_vel'
+            ),
+        ]
     )
 
-    start_nav2_after_manual_pose = RegisterEventHandler(
-        OnProcessExit(
-            target_action=wait_for_manual_initial_pose,
-            on_exit=[
-                controller_server,
-                planner_server,
-                behavior_server,
-                bt_navigator,
-                wait_for_nav2_nodes
-            ]
-        )
+
+    # ==================================================
+    # HUMAN NAV2 LIFECYCLE MANAGER
+    #
+    # Starts after Human Nav2 servers are already created.
+    # ==================================================
+
+    human_lifecycle_manager = Node(
+
+        package='nav2_lifecycle_manager',
+
+        executable='lifecycle_manager',
+
+        namespace=human_nav_namespace,
+
+        name='lifecycle_manager_navigation',
+
+        output='screen',
+
+        parameters=[
+
+            {
+                'use_sim_time': True
+            },
+
+            {
+                'autostart': True
+            },
+
+            {
+                'node_names': [
+
+                    'planner_server',
+
+                    'smoother_server',
+
+                    'controller_server',
+
+                    'bt_navigator',
+
+                    'velocity_smoother',
+                ]
+            },
+        ]
     )
 
-    start_lifecycle_after_nav2_nodes_exist = RegisterEventHandler(
-        OnProcessExit(
-            target_action=wait_for_nav2_nodes,
-            on_exit=[
-                lifecycle_manager_navigation,
-                wait_for_nav2_active
-            ]
-        )
+
+    # ==================================================
+    # HUMAN NAV2 GOAL BRIDGE
+    #
+    # Input:
+    #
+    #     /human/goal_pose_actor_odom
+    #
+    # Action output:
+    #
+    #     /human_nav2/navigate_to_pose
+    # ==================================================
+
+    human_nav2_goal_bridge = Node(
+
+        package='omokai_navigation',
+
+        executable='human_nav2_goal_bridge',
+
+        name='human_nav2_goal_bridge',
+
+        output='screen',
+
+        parameters=[
+            {
+                'use_sim_time': True
+            }
+        ]
     )
+
+
+    # ==================================================
+    # LAUNCH DESCRIPTION
+    # ==================================================
 
     return LaunchDescription([
 
-        base_simulation,
 
-        wait_for_robot_ready,
+        # ==================================================
+        # 1. BOOKSTORE SIMULATION
+        #
+        # Starts:
+        #
+        # - Gazebo Bookstore
+        # - Robot
+        # - Human actor
+        # - Human collision proxy
+        # - 3D LiDAR
+        # - Human TF
+        # - Human occupancy processing
+        # - Objects
+        # ==================================================
 
-        start_localization_after_robot_ready,
+        IncludeLaunchDescription(
 
-        start_rviz_and_wait_for_pose,
+            PythonLaunchDescriptionSource(
+                single_robot_bookstore_launch
+            )
+        ),
 
-        start_nav2_after_manual_pose,
 
-        start_lifecycle_after_nav2_nodes_exist,
+        # ==================================================
+        # 2. HUMAN ODOMETRY
+        #
+        # Actor/support nodes start around 28 seconds
+        # inside single_robot_bookstore.launch.py.
+        #
+        # Start odometry slightly later.
+        # ==================================================
+
+        TimerAction(
+
+            period=30.0,
+
+            actions=[
+
+                human_actor_odom_publisher
+
+            ]
+        ),
+
+
+        # ==================================================
+        # 3. HUMAN NAV2 SERVERS
+        #
+        # Start after:
+        #
+        # - actor exists
+        # - actor TF exists
+        # - 3D point cloud exists
+        # - human occupancy grid exists
+        # - human odometry exists
+        # ==================================================
+
+        TimerAction(
+
+            period=34.0,
+
+            actions=[
+
+                human_planner_server,
+
+                human_smoother_server,
+
+                human_controller_server,
+
+                human_bt_navigator,
+
+                human_velocity_smoother,
+            ]
+        ),
+
+
+        # ==================================================
+        # 4. ROBOT NAV2 LOCALIZATION
+        #
+        # map_server + AMCL
+        # ==================================================
+
+        TimerAction(
+
+            period=35.0,
+
+            actions=[
+
+                IncludeLaunchDescription(
+
+                    PythonLaunchDescriptionSource(
+                        localization_launch
+                    ),
+
+                    launch_arguments={
+
+                        'map':
+                            map_yaml,
+
+                        'use_sim_time':
+                            'true',
+
+                        'params_file':
+                            robot_nav2_params,
+
+                        'autostart':
+                            'true',
+
+                    }.items()
+                )
+            ]
+        ),
+
+
+        # ==================================================
+        # 5. ACTIVATE HUMAN NAV2
+        #
+        # Lifecycle manager starts after Human Nav2
+        # servers have had time to create lifecycle
+        # services.
+        # ==================================================
+
+        TimerAction(
+
+            period=36.0,
+
+            actions=[
+
+                human_lifecycle_manager
+
+            ]
+        ),
+
+
+        # ==================================================
+        # 6. HUMAN NAV2 GOAL BRIDGE
+        #
+        # Start after Human Nav2 lifecycle activation begins.
+        # ==================================================
+
+        TimerAction(
+
+            period=37.0,
+
+            actions=[
+
+                human_nav2_goal_bridge
+
+            ]
+        ),
+
+
+        # ==================================================
+        # 7. ROBOT NAV2 NAVIGATION
+        #
+        # Robot planner + controller + BT navigator
+        # ==================================================
+
+        TimerAction(
+
+            period=40.0,
+
+            actions=[
+
+                IncludeLaunchDescription(
+
+                    PythonLaunchDescriptionSource(
+                        navigation_launch
+                    ),
+
+                    launch_arguments={
+
+                        'use_sim_time':
+                            'true',
+
+                        'params_file':
+                            robot_nav2_params,
+
+                        'autostart':
+                            'true',
+
+                    }.items()
+                )
+            ]
+        ),
+
+
+        # ==================================================
+        # 8. RVIZ
+        # ==================================================
+
+        TimerAction(
+
+            period=45.0,
+
+            actions=[
+
+                Node(
+
+                    package='rviz2',
+
+                    executable='rviz2',
+
+                    name='rviz',
+
+                    output='screen',
+
+                    parameters=[
+                        {
+                            'use_sim_time': True
+                        }
+                    ],
+
+                    arguments=[
+                        '-d',
+                        rviz_config
+                    ]
+                )
+            ]
+        ),
     ])

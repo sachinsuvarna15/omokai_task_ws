@@ -291,7 +291,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=18.0,
+            period=20.0,
             actions=[
                 IncludeLaunchDescription(
                     PythonLaunchDescriptionSource(
@@ -341,14 +341,31 @@ def generate_launch_description():
         TimerAction(
             period=28.0,
             actions=[
+
+                # ------------------------------------------
+                # SHARED GLOBAL TF
+                #
+                # map -> actor_odom
+                #
+                # The actor_odom frame remains independent
+                # from the robot odom frame.
+                # ------------------------------------------
+
                 Node(
-                    package='omokai_navigation',
-                    executable='human_goal_frame_adapter',
-                    name='human_goal_frame_adapter',
-                    output='screen',
-                    parameters=[
-                        {'use_sim_time': True}
-                    ]
+                    package='tf2_ros',
+                    executable='static_transform_publisher',
+                    name='map_to_actor_odom_tf',
+                    arguments=[
+                        '--x', '0.0',
+                        '--y', '0.0',
+                        '--z', '0.0',
+                        '--roll', '0.0',
+                        '--pitch', '0.0',
+                        '--yaw', '0.0',
+                        '--frame-id', 'map',
+                        '--child-frame-id', 'actor_odom',
+                    ],
+                    output='screen'
                 ),
 
                 Node(
@@ -360,28 +377,15 @@ def generate_launch_description():
                         {'use_sim_time': True}
                     ]
                 ),
-
+                
                 Node(
-                    package='omokai_navigation',
-                    executable='human_astar_planner',
-                    name='human_astar_planner',
-                    output='screen',
-                    parameters=[
-                        {'use_sim_time': True}
-                    ],
-                    remappings=[
-                        ('/human/goal_pose', '/human/goal_pose_actor_odom')
-                    ]
-                ),
-
-                Node(
-                    package='omokai_navigation',
-                    executable='human_pure_pursuit_controller',
-                    name='human_pure_pursuit_controller',
-                    output='screen',
-                    parameters=[
-                        {'use_sim_time': True}
-                    ]
+                	package='omokai_navigation',
+                	executable='human_occupancy_grid',
+                	name='human_occupancy_grid',
+                	output='screen',
+                	parameters=[
+                		{'use_sim_time': True}
+                	]
                 ),
             ]
         ),
