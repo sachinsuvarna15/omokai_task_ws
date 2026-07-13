@@ -132,4 +132,27 @@ install(
   LIBRARY DESTINATION lib
 )
 
+# ==========================================================
+# ROBOT GROUND TRUTH POSE PUBLISHER SYSTEM
+# ==========================================================
+
+add_library(
+  RobotGroundTruthPosePublisherSystem
+  SHARED
+  src/robot_ground_truth_pose_publisher_system.cpp
+)
+
+target_link_libraries(
+  RobotGroundTruthPosePublisherSystem
+  PRIVATE
+  gz-sim8::gz-sim8
+  gz-plugin2::gz-plugin2
+  gz-transport13::gz-transport13
+)
+
+install(
+  TARGETS
+  RobotGroundTruthPosePublisherSystem
+  DESTINATION lib
+)
 ament_package()

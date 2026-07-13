@@ -29,6 +29,7 @@ def generate_launch_description():
         executable='parameter_bridge',
 
         arguments=[
+        	'/omokai/robot_ground_truth_pose@geometry_msgs/msg/Pose[gz.msgs.Pose',
 
             # ==================================================
             # SIMULATION TIME

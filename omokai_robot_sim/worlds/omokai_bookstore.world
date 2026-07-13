@@ -67,6 +67,23 @@
       <render_engine>ogre2</render_engine>
     </plugin>
     
+    <plugin
+    	filename="libRobotGroundTruthPosePublisherSystem.so"
+    	name="omokai::sim::RobotGroundTruthPosePublisherSystem">
+    	
+    	<model_name>
+    		omokai_tb3_rgbd
+    	</model_name>
+    	
+    	<topic>
+    		/omokai/robot_ground_truth_pose
+    	</topic>
+    	
+    	<update_rate>
+    		10.0
+    	</update_rate>
+    </plugin>
+    
     <!-- override the default position of the camera -->
     <gui>
       <camera name='gzclient_camera'>

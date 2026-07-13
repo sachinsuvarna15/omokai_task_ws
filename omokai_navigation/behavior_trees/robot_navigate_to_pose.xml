@@ -1,50 +1,210 @@
+<?xml version="1.0"?>
 
 <!--
-  This Behavior Tree replans the global path periodically at 1 Hz and it also has
-  recovery actions specific to planning / control as well as general system issues.
-  This will be continuous if a kinematically valid planner is selected.
+  OMOKAI ROBOT NAVIGATION BT
+
+  Goal:
+    1. Compute a new path for a new goal.
+    2. Smooth that path with Nav2 SimpleSmoother.
+    3. Keep following the current smoothed path while it remains valid.
+    4. Replan only when:
+         - the goal changes, or
+         - the remaining current path becomes invalid.
+    5. Preserve the existing Nav2 recovery actions.
+
+  The RateController does NOT force a replan every second here.
+  It only checks once per second whether the current path is still valid
+  or a new goal has arrived.
 -->
+
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
+
   <BehaviorTree ID="MainTree">
+
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
-      <PipelineSequence name="NavigateWithReplanning">
-        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
-        <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
-        <RateController hz="0.5">
-          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
-            <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
-            <Sequence>
-              <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
-              <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+
+      <PipelineSequence name="NavigateWithConsistentPath">
+
+        <ControllerSelector
+          selected_controller="{selected_controller}"
+          default_controller="FollowPath"
+          topic_name="controller_selector"/>
+
+        <PlannerSelector
+          selected_planner="{selected_planner}"
+          default_planner="GridBased"
+          topic_name="planner_selector"/>
+
+        <!--
+          Check path validity / new goal at 1 Hz.
+          This does NOT recompute the path every second.
+        -->
+        <RateController hz="2.0">
+
+          <RecoveryNode
+            number_of_retries="1"
+            name="KeepOrComputeAndSmoothPath">
+
+            <!--
+              First child:
+                Keep the current path if:
+                  - no new goal arrived, and
+                  - the remaining smoothed path is still valid.
+
+              Otherwise:
+                compute a new path and smooth it.
+            -->
+            <Fallback name="KeepCurrentPathOrReplan">
+
+              <ReactiveSequence name="KeepCurrentPathIfValid">
+              	
+              	<Inverter>
+              		<PathExpiringTimer
+              			seconds="10.0"
+              			path="{smoothed_path}"/>
+              	</Inverter>
+
+                <!-- A new goal forces replanning. -->
+                <Inverter>
+                  <GlobalUpdatedGoal/>
+                </Inverter>
+
+                <!-- Validate only the remaining section of the path being followed. -->
+                <TruncatePathLocal
+                  input_path="{smoothed_path}"
+                  output_path="{remaining_path}"
+                  distance_forward="-1"
+                  distance_backward="0.0"/>
+
+                <IsPathValid path="{remaining_path}"/>
+
+              </ReactiveSequence>
+
+              <!--
+                Runs only when:
+                  - no valid existing path exists,
+                  - the existing path becomes invalid, or
+                  - the goal changes.
+              -->
+              <Sequence name="ComputeAndSmoothNewPath">
+
+                <ComputePathToPose
+                  goal="{goal}"
+                  path="{raw_path}"
+                  planner_id="{selected_planner}"
+                  error_code_id="{compute_path_error_code}"/>
+
+                <SmoothPath
+                  unsmoothed_path="{raw_path}"
+                  smoothed_path="{smoothed_path}"
+                  smoother_id="simple_smoother"
+                  check_for_collisions="false"
+                  error_code_id="{smoother_error_code}"/>
+
+              </Sequence>
+
+            </Fallback>
+
+            <!-- Context recovery for planner or smoother failures. -->
+            <Sequence name="PlannerOrSmootherContextRecovery">
+
+              <Fallback name="PlannerOrSmootherRecoveryNeeded">
+
+                <WouldAPlannerRecoveryHelp
+                  error_code="{compute_path_error_code}"/>
+
+                <WouldASmootherRecoveryHelp
+                  error_code="{smoother_error_code}"/>
+
+              </Fallback>
+
+              <ClearEntireCostmap
+                name="ClearGlobalCostmap-Context"
+                service_name="global_costmap/clear_entirely_global_costmap"/>
+
             </Sequence>
+
           </RecoveryNode>
+
         </RateController>
+
+        <!-- Follow only the smoothed path. -->
         <RecoveryNode number_of_retries="1" name="FollowPath">
-          <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
-          <Sequence>
-            <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
-            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+
+          <FollowPath
+            path="{smoothed_path}"
+            controller_id="{selected_controller}"
+            error_code_id="{follow_path_error_code}"/>
+
+          <Sequence name="ControllerContextRecovery">
+
+            <WouldAControllerRecoveryHelp
+              error_code="{follow_path_error_code}"/>
+
+            <ClearEntireCostmap
+              name="ClearLocalCostmap-Context"
+              service_name="local_costmap/clear_entirely_local_costmap"/>
+
           </Sequence>
+
         </RecoveryNode>
+
       </PipelineSequence>
-      <Sequence>
-        <Fallback>
-          <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
-          <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
+
+      <!-- System-level recovery. -->
+      <Sequence name="SystemRecovery">
+
+        <Fallback name="RecoveryNeeded">
+
+          <WouldAControllerRecoveryHelp
+            error_code="{follow_path_error_code}"/>
+
+          <WouldAPlannerRecoveryHelp
+            error_code="{compute_path_error_code}"/>
+
+          <WouldASmootherRecoveryHelp
+            error_code="{smoother_error_code}"/>
+
         </Fallback>
+
         <ReactiveFallback name="RecoveryFallback">
+
           <GoalUpdated/>
+
           <RoundRobin name="RecoveryActions">
+
             <Sequence name="ClearingActions">
-              <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
-              <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+
+              <ClearEntireCostmap
+                name="ClearLocalCostmap-Subtree"
+                service_name="local_costmap/clear_entirely_local_costmap"/>
+
+              <ClearEntireCostmap
+                name="ClearGlobalCostmap-Subtree"
+                service_name="global_costmap/clear_entirely_global_costmap"/>
+
             </Sequence>
-            <Spin spin_dist="1.57" error_code_id="{spin_error_code}"/>
-            <Wait wait_duration="5.0"/>
-            <BackUp backup_dist="0.30" backup_speed="0.15" error_code_id="{backup_code_id}"/>
+
+            <Spin
+              spin_dist="1.57"
+              error_code_id="{spin_error_code}"/>
+
+            <Wait
+              wait_duration="5.0"/>
+
+            <BackUp
+              backup_dist="0.30"
+              backup_speed="0.15"
+              error_code_id="{backup_code_id}"/>
+
           </RoundRobin>
+
         </ReactiveFallback>
+
       </Sequence>
+
     </RecoveryNode>
+
   </BehaviorTree>
+
 </root>

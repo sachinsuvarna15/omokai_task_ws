@@ -632,8 +632,6 @@ def generate_launch_description():
 
                     executable='rviz2',
 
-                    name='rviz',
-
                     output='screen',
 
                     parameters=[
