@@ -43,6 +43,7 @@ setup(
         	'human_occupancy_grid = omokai_navigation.human_occupancy_grid:main',
         	'human_actor_odom_publisher = omokai_navigation.human_actor_odom_publisher:main',
         	'human_nav2_goal_bridge = omokai_navigation.human_nav2_goal_bridge:main',
+        	'robot_localization_recovery_supervisor = omokai_navigation.robot_localization_recovery_supervisor:main',
         ],
     },
 )

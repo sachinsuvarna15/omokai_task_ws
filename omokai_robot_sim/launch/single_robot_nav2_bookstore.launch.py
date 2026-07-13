@@ -424,6 +424,122 @@ def generate_launch_description():
 
 
     # ==================================================
+    # ROBOT LOCALIZATION RECOVERY SUPERVISOR
+    #
+    # Responsibilities:
+    #
+    # - manual RViz 2D Pose Estimate refinement
+    # - automatic ghosting / wrong-world-path detection
+    # - automatic global AMCL relocalization
+    # - Gazebo GT fallback after all AMCL attempts fail
+    # - active NavigateToPose goal save / cancel / resume
+    # - abort-aware conditional recovery
+    #
+    # This replaces the old standalone
+    # localization_health_monitor node so there is only one
+    # localization-health authority for the robot.
+    # ==================================================
+
+    robot_localization_recovery_supervisor = Node(
+
+        package='omokai_navigation',
+
+        executable='robot_localization_recovery_supervisor',
+
+        name='robot_localization_recovery_supervisor',
+
+        output='screen',
+
+        emulate_tty=True,
+
+        parameters=[
+            {
+                'use_sim_time': True,
+
+                # --------------------------------------------------
+                # Core validation / recovery timing
+                # --------------------------------------------------
+                'check_rate_hz': 5.0,
+                'settle_delay_sec': 1.0,
+                'stable_checks_required': 5,
+                'post_stop_settle_delay_sec': 1.5,
+
+                # --------------------------------------------------
+                # Full-spin recovery policy
+                # --------------------------------------------------
+                'max_spin_goal_attempts': 5,
+                'spin_retry_delay_sec': 1.0,
+
+                # --------------------------------------------------
+                # Global AMCL recovery
+                # --------------------------------------------------
+                'max_global_recovery_attempts': 3,
+                'global_reinit_settle_delay_sec': 1.0,
+                'global_retry_delay_sec': 1.0,
+
+                # --------------------------------------------------
+                # Automatic escalation / ghosting detection
+                # --------------------------------------------------
+                'auto_global_after_manual_failure': True,
+                'auto_health_monitor_enabled': True,
+                'auto_health_bad_checks_required': 5,
+                'auto_health_cooldown_sec': 10.0,
+                'auto_health_scan_match_ratio_min': 0.80,
+                'auto_health_scan_mean_obstacle_distance_max': 0.12,
+                'auto_health_gt_position_error_max': 0.80,
+                'auto_health_gt_yaw_error_max': 0.20,
+                'auto_health_use_ground_truth_when_available': True,
+
+                # --------------------------------------------------
+                # Active NavigateToPose preservation / resume
+                # --------------------------------------------------
+                'cancel_navigation_before_recovery': True,
+                'resume_navigation_after_recovery': True,
+                'navigate_to_pose_action_name': '/navigate_to_pose',
+                'navigation_plan_topic': '/plan',
+                'navigation_smoothed_plan_topic': '/plan_smoothed',
+                'navigation_goal_pose_topic': '/goal_pose',
+                'navigation_goal_capture_timeout_sec': 2.0,
+                'navigation_cancel_timeout_sec': 5.0,
+                'navigation_resume_max_attempts': 3,
+                'navigation_resume_retry_delay_sec': 1.0,
+
+                # --------------------------------------------------
+                # Abort-aware recovery
+                # --------------------------------------------------
+                'abort_recovery_enabled': True,
+                'abort_health_bad_checks_required': 3,
+                'abort_health_good_checks_required': 3,
+                'abort_health_check_timeout_sec': 4.0,
+
+                # --------------------------------------------------
+                # Simulation-only Gazebo GT fallback
+                # --------------------------------------------------
+                'enable_gt_fallback': True,
+                'gt_fallback_wait_timeout_sec': 10.0,
+                'gt_fallback_settle_delay_sec': 1.0,
+                'map_from_world_x': 0.0,
+                'map_from_world_y': 0.0,
+                'map_from_world_yaw': 0.0,
+
+                # --------------------------------------------------
+                # Final strict localization acceptance
+                # --------------------------------------------------
+                'final_scan_match_ratio_min': 0.90,
+                'final_scan_mean_obstacle_distance_max': 0.07,
+                'max_scan_beams': 72,
+                'scan_processing_delay_sec': 0.05,
+
+                'require_particle_cloud': True,
+                'require_ground_truth': True,
+                'require_scan_alignment': True,
+                'require_odom_for_stop': True,
+            }
+        ]
+    )
+
+
+    # ==================================================
     # LAUNCH DESCRIPTION
     # ==================================================
 
@@ -581,6 +697,8 @@ def generate_launch_description():
         ),
 
 
+
+
         # ==================================================
         # 7. ROBOT NAV2 NAVIGATION
         #
@@ -617,7 +735,28 @@ def generate_launch_description():
 
 
         # ==================================================
-        # 8. RVIZ
+        # 8. ROBOT LOCALIZATION RECOVERY SUPERVISOR
+        #
+        # Starts after robot Nav2 navigation so the /spin and
+        # /navigate_to_pose action servers exist. It still starts
+        # before RViz, so it is already listening before the user
+        # can send a 2D Pose Estimate or navigation goal.
+        # ==================================================
+
+        TimerAction(
+
+            period=42.0,
+
+            actions=[
+
+                robot_localization_recovery_supervisor
+
+            ]
+        ),
+
+
+        # ==================================================
+        # 9. RVIZ
         # ==================================================
 
         TimerAction(
@@ -631,6 +770,7 @@ def generate_launch_description():
                     package='rviz2',
 
                     executable='rviz2',
+
 
                     output='screen',
 
