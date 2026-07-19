@@ -1,0 +1,44 @@
+agents:
+
+  robot_1:
+    agent_type: robot
+    entity_name: omokai_tb3_rgbd
+
+    navigation:
+      action_name: /navigate_to_pose
+      base_frame: base_link
+
+    route_preemption:
+      route_active_topic: /omokai/route/active
+      route_stop_service: /omokai/route/stop
+
+    stay:
+      default_frame_id: map
+      position_tolerance: 0.35
+      yaw_tolerance: 0.20
+
+      preemption_timeout_sec: 8.0
+      navigation_cancel_timeout_sec: 5.0
+
+
+  human_1:
+    agent_type: actor
+    entity_name: walking_person_1
+    collision_proxy_entity: walking_person_collision_1
+
+    navigation:
+      action_name: /human_nav2/navigate_to_pose
+      base_frame: walking_person_1
+
+    route_preemption:
+      route_active_topic: /omokai/human_route/active
+      route_stop_service: /omokai/human_route/stop
+
+    stay:
+      default_frame_id: map
+      position_tolerance: 0.35
+      yaw_tolerance: 0.20
+
+      preemption_timeout_sec: 8.0
+      navigation_cancel_timeout_sec: 5.0
+

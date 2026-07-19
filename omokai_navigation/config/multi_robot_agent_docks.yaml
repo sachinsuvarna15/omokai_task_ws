@@ -1,0 +1,112 @@
+agents:
+  robot_1:
+    agent_type: robot
+    entity_name: omokai_tb3_rgbd
+    dock:
+      dock_id: robot_1_home
+      dock_type: home_pose
+      frame_id: map
+      pose:
+        x: 0.0
+        y: 0.0
+        yaw: 0.0
+      position_tolerance: 0.06
+      yaw_tolerance: 0.06
+      precision_max_attempts: 6
+      settle_time_sec: 1.0
+      correction_retry_delay_sec: 0.5
+    navigation:
+      action_name: /robot_1/navigate_to_pose
+      robot_base_frame: base_footprint
+      requires_localization_ready: false
+      controller_server_node: /robot_1/controller_server
+      docking_goal_checker:
+        enabled: true
+        plugin_name: general_goal_checker
+        docking_xy_goal_tolerance: 0.05
+        docking_yaw_goal_tolerance: 0.05
+        docking_stateful: false
+        normal_xy_goal_tolerance: 0.25
+        normal_yaw_goal_tolerance: 0.18
+        normal_stateful: true
+        parameter_service_timeout_sec: 5.0
+    mission_preemption:
+      enabled: false
+      preempt_navigation: true
+      timeout_sec: 8.0
+      navigation_cancel_timeout_sec: 5.0
+      settle_time_sec: 0.25
+  omokai_tb3_rgbd1:
+    agent_type: robot
+    entity_name: omokai_tb3_rgbd1
+    dock:
+      dock_id: omokai_tb3_rgbd1_home
+      dock_type: home_pose
+      frame_id: map
+      pose:
+        x: 0.0
+        y: 0.8
+        yaw: 0.0
+      position_tolerance: 0.06
+      yaw_tolerance: 0.06
+      precision_max_attempts: 6
+      settle_time_sec: 1.0
+      correction_retry_delay_sec: 0.5
+    navigation:
+      action_name: /omokai_tb3_rgbd1/navigate_to_pose
+      robot_base_frame: omokai_tb3_rgbd1/base_footprint
+      requires_localization_ready: false
+      controller_server_node: /omokai_tb3_rgbd1/controller_server
+      docking_goal_checker:
+        enabled: true
+        plugin_name: general_goal_checker
+        docking_xy_goal_tolerance: 0.05
+        docking_yaw_goal_tolerance: 0.05
+        docking_stateful: false
+        normal_xy_goal_tolerance: 0.25
+        normal_yaw_goal_tolerance: 0.18
+        normal_stateful: true
+        parameter_service_timeout_sec: 5.0
+    mission_preemption:
+      enabled: false
+      preempt_navigation: true
+      timeout_sec: 8.0
+      navigation_cancel_timeout_sec: 5.0
+      settle_time_sec: 0.25
+  omokai_tb3_rgbd2:
+    agent_type: robot
+    entity_name: omokai_tb3_rgbd2
+    dock:
+      dock_id: omokai_tb3_rgbd2_home
+      dock_type: home_pose
+      frame_id: map
+      pose:
+        x: 0.0
+        y: -0.8
+        yaw: 0.0
+      position_tolerance: 0.06
+      yaw_tolerance: 0.06
+      precision_max_attempts: 6
+      settle_time_sec: 1.0
+      correction_retry_delay_sec: 0.5
+    navigation:
+      action_name: /omokai_tb3_rgbd2/navigate_to_pose
+      robot_base_frame: omokai_tb3_rgbd2/base_footprint
+      requires_localization_ready: false
+      controller_server_node: /omokai_tb3_rgbd2/controller_server
+      docking_goal_checker:
+        enabled: true
+        plugin_name: general_goal_checker
+        docking_xy_goal_tolerance: 0.05
+        docking_yaw_goal_tolerance: 0.05
+        docking_stateful: false
+        normal_xy_goal_tolerance: 0.25
+        normal_yaw_goal_tolerance: 0.18
+        normal_stateful: true
+        parameter_service_timeout_sec: 5.0
+    mission_preemption:
+      enabled: false
+      preempt_navigation: true
+      timeout_sec: 8.0
+      navigation_cancel_timeout_sec: 5.0
+      settle_time_sec: 0.25

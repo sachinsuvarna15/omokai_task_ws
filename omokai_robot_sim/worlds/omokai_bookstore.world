@@ -8,6 +8,8 @@
     	name="omokai::sim::WorldPoseLockSystem">
     	
     	<allow_model>omokai_tb3_rgbd</allow_model>
+    	<allow_model>omokai_tb3_rgbd1</allow_model>
+    	<allow_model>omokai_tb3_rgbd2</allow_model>
     	<allow_model>water_bottle_1</allow_model>
     	<allow_model>lunch_bag_1</allow_model>
     	<allow_model>dry_bag_1</allow_model>

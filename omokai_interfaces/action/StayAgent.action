@@ -1,0 +1,11 @@
+string agent_id
+string frame_id
+float64 x
+float64 y
+float64 yaw
+---
+bool success
+string message
+---
+string state
+float32 distance_remaining

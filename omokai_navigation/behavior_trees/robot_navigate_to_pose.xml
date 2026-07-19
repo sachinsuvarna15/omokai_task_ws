@@ -1,98 +1,240 @@
 <?xml version="1.0"?>
 
 <!--
-  OMOKAI ROBOT NAVIGATION BT
+  ================================================================
+  OMOKAI ROBOT NAVIGATION BEHAVIOR TREE
+  ================================================================
 
-  Goal:
+  MAIN NAVIGATION GOALS:
+
     1. Compute a new path for a new goal.
+
     2. Smooth that path with Nav2 SimpleSmoother.
+
     3. Keep following the current smoothed path while it remains valid.
+
     4. Replan only when:
          - the goal changes, or
          - the remaining current path becomes invalid.
-    5. Preserve the existing Nav2 recovery actions.
 
-  The RateController does NOT force a replan every second here.
-  It only checks once per second whether the current path is still valid
-  or a new goal has arrived.
+    5. Detect controller deadlock / failure when the robot is stuck
+       directly in front of an obstacle.
+
+    6. Escape the deadlock progressively:
+
+         Attempt 1:
+           Clear costmaps
+           Recompute fresh path
+
+         Attempt 2:
+           Back up 0.30 m
+           Turn left 45 degrees
+           Clear costmaps
+           Recompute and smooth fresh path
+
+         Attempt 3:
+           Back up 0.30 m
+           Turn right 90 degrees
+           Clear costmaps
+           Recompute and smooth fresh path
+
+         Attempt 4:
+           Back up farther 0.45 m
+           Turn left 90 degrees
+           Clear costmaps
+           Recompute and smooth fresh path
+
+    7. Preserve system-level Nav2 recovery actions.
+
+  IMPORTANT:
+
+    The RateController does NOT force a replan every 0.5 seconds.
+
+    It only checks at 2 Hz whether:
+
+      - a new goal has arrived, or
+      - the remaining smoothed path is still valid.
+
+    The active smoothed path is otherwise preserved.
+
+  ================================================================
 -->
 
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
 
   <BehaviorTree ID="MainTree">
 
-    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+    <!--
+      ============================================================
+      TOP-LEVEL NAVIGATION RECOVERY
+      ============================================================
+
+      Retry the complete navigation pipeline up to 6 times before
+      finally returning FAILURE to the NavigateToPose caller.
+    -->
+
+    <RecoveryNode
+      number_of_retries="6"
+      name="NavigateRecovery">
+
+
+      <!--
+        ==========================================================
+        MAIN NAVIGATION PIPELINE
+        ==========================================================
+      -->
 
       <PipelineSequence name="NavigateWithConsistentPath">
+
+
+        <!--
+          ========================================================
+          CONTROLLER SELECTION
+          ========================================================
+        -->
 
         <ControllerSelector
           selected_controller="{selected_controller}"
           default_controller="FollowPath"
           topic_name="controller_selector"/>
 
+
+        <!--
+          ========================================================
+          PLANNER SELECTION
+          ========================================================
+        -->
+
         <PlannerSelector
           selected_planner="{selected_planner}"
           default_planner="GridBased"
           topic_name="planner_selector"/>
 
+
         <!--
-          Check path validity / new goal at 1 Hz.
-          This does NOT recompute the path every second.
+          ========================================================
+          PATH VALIDITY CHECKING
+          ========================================================
+
+          Runs at 2 Hz.
+
+          This does NOT blindly recompute a new path at 2 Hz.
+
+          The current smoothed path is preserved while:
+
+            - no new global goal has arrived, and
+            - its remaining section is still valid.
+
+          A new path is computed only when necessary.
         -->
+
         <RateController hz="2.0">
 
-          <RecoveryNode
-            number_of_retries="1"
-            name="KeepOrComputeAndSmoothPath">
+
+          <!--
+            ======================================================
+            KEEP CURRENT PATH OR COMPUTE A NEW ONE
+            ======================================================
+          -->
+
+          <Fallback name="KeepCurrentPathOrReplan">
+
 
             <!--
-              First child:
-                Keep the current path if:
-                  - no new goal arrived, and
-                  - the remaining smoothed path is still valid.
+              ====================================================
+              KEEP EXISTING SMOOTHED PATH
+              ====================================================
 
-              Otherwise:
-                compute a new path and smooth it.
+              This branch is evaluated only to decide whether the
+              already active smoothed path may continue to be used.
+
+              It succeeds only when:
+
+                1. There is no new goal.
+
+                2. The remaining section of the existing
+                   smoothed path is still valid.
             -->
-            <Fallback name="KeepCurrentPathOrReplan">
 
-              <ReactiveSequence name="KeepCurrentPathIfValid">
-              	
-              	<Inverter>
-              		<PathExpiringTimer
-              			seconds="10.0"
-              			path="{smoothed_path}"/>
-              	</Inverter>
+            <ReactiveSequence name="KeepCurrentPathIfValid">
 
-                <!-- A new goal forces replanning. -->
-                <Inverter>
-                  <GlobalUpdatedGoal/>
-                </Inverter>
-
-                <!-- Validate only the remaining section of the path being followed. -->
-                <TruncatePathLocal
-                  input_path="{smoothed_path}"
-                  output_path="{remaining_path}"
-                  distance_forward="-1"
-                  distance_backward="0.0"/>
-
-                <IsPathValid path="{remaining_path}"/>
-
-              </ReactiveSequence>
 
               <!--
-                Runs only when:
-                  - no valid existing path exists,
-                  - the existing path becomes invalid, or
-                  - the goal changes.
+                PathExpiringTimer intentionally remains disabled.
+
+                We do not blindly force a new path every few
+                seconds because that previously caused excessive
+                path switching and robot confusion.
+
+                <Inverter>
+                  <PathExpiringTimer
+                    seconds="3.0"
+                    path="{smoothed_path}"/>
+                </Inverter>
               -->
+
+
+              <!-- A new global goal forces a fresh plan. -->
+
+              <Inverter>
+                <GlobalUpdatedGoal/>
+              </Inverter>
+
+
+              <!--
+                Validate only the remaining section of the path,
+                not the section already traversed by the robot.
+              -->
+
+              <TruncatePathLocal
+                input_path="{smoothed_path}"
+                output_path="{remaining_path}"
+                distance_forward="-1"
+                distance_backward="0.0"/>
+
+
+              <!--
+                Keep the existing smoothed path only while its
+                remaining section is valid.
+              -->
+
+              <IsPathValid
+                path="{remaining_path}"/>
+
+
+            </ReactiveSequence>
+
+
+            <!--
+              ====================================================
+              COMPUTE, SMOOTH, AND RETRY ONLY THE NEW PATH BRANCH
+              ====================================================
+
+              IMPORTANT FIX:
+
+              Planner/smoother recovery is now inside this branch.
+              If planning fails and the global costmap is cleared,
+              RecoveryNode retries ComputeAndSmoothNewPath directly.
+
+              It does NOT return to KeepCurrentPathIfValid during
+              that retry, so a stale smoothed_path from an older goal
+              cannot be accepted as success for the current goal.
+            -->
+
+            <RecoveryNode
+              number_of_retries="1"
+              name="ComputeAndSmoothPathWithRecovery">
+
+
               <Sequence name="ComputeAndSmoothNewPath">
+
 
                 <ComputePathToPose
                   goal="{goal}"
                   path="{raw_path}"
                   planner_id="{selected_planner}"
                   error_code_id="{compute_path_error_code}"/>
+
 
                 <SmoothPath
                   unsmoothed_path="{raw_path}"
@@ -101,110 +243,478 @@
                   check_for_collisions="false"
                   error_code_id="{smoother_error_code}"/>
 
+
               </Sequence>
 
-            </Fallback>
 
-            <!-- Context recovery for planner or smoother failures. -->
-            <Sequence name="PlannerOrSmootherContextRecovery">
+              <!--
+                ==================================================
+                PLANNER / SMOOTHER CONTEXT RECOVERY
+                ==================================================
 
-              <Fallback name="PlannerOrSmootherRecoveryNeeded">
+                Clear the global costmap only for recoverable
+                planner or smoother failures, then retry the
+                compute-and-smooth sequence above directly.
+              -->
 
-                <WouldAPlannerRecoveryHelp
-                  error_code="{compute_path_error_code}"/>
+              <Sequence name="PlannerOrSmootherContextRecovery">
 
-                <WouldASmootherRecoveryHelp
-                  error_code="{smoother_error_code}"/>
 
-              </Fallback>
+                <Fallback name="PlannerOrSmootherRecoveryNeeded">
 
-              <ClearEntireCostmap
-                name="ClearGlobalCostmap-Context"
-                service_name="global_costmap/clear_entirely_global_costmap"/>
 
-            </Sequence>
+                  <WouldAPlannerRecoveryHelp
+                    error_code="{compute_path_error_code}"/>
 
-          </RecoveryNode>
+
+                  <WouldASmootherRecoveryHelp
+                    error_code="{smoother_error_code}"/>
+
+
+                </Fallback>
+
+
+                <ClearEntireCostmap
+                  name="ClearGlobalCostmap-Context"
+                  service_name="global_costmap/clear_entirely_global_costmap"/>
+
+
+              </Sequence>
+
+
+            </RecoveryNode>
+
+
+          </Fallback>
+
 
         </RateController>
 
-        <!-- Follow only the smoothed path. -->
-        <RecoveryNode number_of_retries="1" name="FollowPath">
+
+        <!--
+          ========================================================
+          FOLLOW SMOOTHED PATH WITH OBSTACLE-ESCAPE RECOVERY
+          ========================================================
+
+          Normal operation:
+
+              Follow smoothed path.
+
+          On controller failure / inability to make progress:
+
+              Attempt 1:
+                Clear costmaps
+                Fresh replan
+
+              Attempt 2:
+                Backup 0.30 m
+                Turn left 45 deg
+                Fresh replan
+
+              Attempt 3:
+                Backup 0.30 m
+                Turn right 90 deg
+                Fresh replan
+
+              Attempt 4:
+                Backup 0.45 m
+                Turn left 90 deg
+                Fresh replan
+
+          After a successful escape maneuver:
+
+              - local costmap is cleared,
+              - global costmap is cleared,
+              - a completely fresh path is computed,
+              - that path is smoothed,
+              - FollowPath is retried.
+
+          This is specifically intended to handle cases where the
+          robot is stopped directly in front of an obstacle and
+          cannot progress with normal MPPI control.
+        -->
+
+        <RecoveryNode
+          number_of_retries="4"
+          name="FollowPathWithObstacleEscapeRecovery">
+
+
+          <!--
+            ======================================================
+            FIRST CHILD:
+            NORMAL PATH FOLLOWING
+            ======================================================
+          -->
 
           <FollowPath
             path="{smoothed_path}"
             controller_id="{selected_controller}"
             error_code_id="{follow_path_error_code}"/>
 
-          <Sequence name="ControllerContextRecovery">
+
+          <!--
+            ======================================================
+            SECOND CHILD:
+            CONTROLLER / OBSTACLE DEADLOCK RECOVERY
+            ======================================================
+          -->
+
+          <Sequence name="ControllerObstacleEscapeRecovery">
+
+
+            <!--
+              Only run these recovery actions when the controller
+              error is one for which controller recovery may help.
+            -->
 
             <WouldAControllerRecoveryHelp
               error_code="{follow_path_error_code}"/>
 
+
+            <!--
+              ====================================================
+              PROGRESSIVE ESCAPE MANEUVERS
+              ====================================================
+
+              RoundRobin selects different recovery options across
+              repeated controller failures.
+
+              wrap_around=true allows reuse if all options have
+              already been attempted and navigation still has
+              retries remaining.
+            -->
+
+            <RoundRobin
+              name="ProgressiveObstacleEscapeManeuvers">
+
+
+              <!--
+                ==================================================
+                ESCAPE ATTEMPT 1:
+                MINIMAL RECOVERY
+                ==================================================
+
+                First avoid unnecessary robot motion.
+
+                Clear the local costmap and let the fresh planner
+                determine whether another path is now available.
+              -->
+
+              <Sequence name="EscapeAttempt1_ClearOnly">
+
+
+                <ClearEntireCostmap
+                  name="Escape1-ClearLocalCostmap"
+                  service_name="local_costmap/clear_entirely_local_costmap"/>
+
+
+              </Sequence>
+
+
+              <!--
+                ==================================================
+                ESCAPE ATTEMPT 2:
+                BACK UP + TURN LEFT 45 DEGREES
+                ==================================================
+
+                Best first physical escape for an obstacle directly
+                in front of the robot.
+
+                45 degrees = 0.785398 radians.
+              -->
+
+              <Sequence name="EscapeAttempt2_BackupAndTurnLeft45">
+
+
+                <BackUp
+                  backup_dist="0.30"
+                  backup_speed="0.10"
+                  time_allowance="6.0"
+                  error_code_id="{backup_error_code}"/>
+
+
+                <Spin
+                  spin_dist="0.785398"
+                  time_allowance="8.0"
+                  error_code_id="{spin_error_code}"/>
+
+
+              </Sequence>
+
+
+              <!--
+                ==================================================
+                ESCAPE ATTEMPT 3:
+                BACK UP + TURN RIGHT 90 DEGREES
+                ==================================================
+
+                Used if the previous left-side escape did not solve
+                the deadlock.
+
+                -90 degrees = -1.570796 radians.
+              -->
+
+              <Sequence name="EscapeAttempt3_BackupAndTurnRight90">
+
+
+                <BackUp
+                  backup_dist="0.30"
+                  backup_speed="0.10"
+                  time_allowance="6.0"
+                  error_code_id="{backup_error_code}"/>
+
+
+                <Spin
+                  spin_dist="-1.570796"
+                  time_allowance="10.0"
+                  error_code_id="{spin_error_code}"/>
+
+
+              </Sequence>
+
+
+              <!--
+                ==================================================
+                ESCAPE ATTEMPT 4:
+                BACK UP FARTHER + TURN LEFT 90 DEGREES
+                ==================================================
+
+                More aggressive physical repositioning.
+
+                Used only after gentler recoveries have not solved
+                the deadlock.
+              -->
+
+              <Sequence name="EscapeAttempt4_BackupFartherAndTurnLeft90">
+
+
+                <BackUp
+                  backup_dist="0.45"
+                  backup_speed="0.10"
+                  time_allowance="8.0"
+                  error_code_id="{backup_error_code}"/>
+
+
+                <Spin
+                  spin_dist="1.570796"
+                  time_allowance="10.0"
+                  error_code_id="{spin_error_code}"/>
+
+
+              </Sequence>
+
+
+            </RoundRobin>
+
+
+            <!--
+              ====================================================
+              CLEAR LOCAL COSTMAP AFTER ESCAPE
+              ====================================================
+
+              Remove stale local obstacle information after the
+              robot has physically repositioned.
+            -->
+
             <ClearEntireCostmap
-              name="ClearLocalCostmap-Context"
+              name="ClearLocalCostmap-AfterEscape"
               service_name="local_costmap/clear_entirely_local_costmap"/>
+
+
+            <!--
+              ====================================================
+              CLEAR GLOBAL COSTMAP AFTER ESCAPE
+              ====================================================
+
+              This helps ensure the planner starts with refreshed
+              global obstacle information.
+            -->
+
+            <ClearEntireCostmap
+              name="ClearGlobalCostmap-AfterEscape"
+              service_name="global_costmap/clear_entirely_global_costmap"/>
+
+
+            <!--
+              ====================================================
+              FORCE A COMPLETELY FRESH GLOBAL PATH
+              ====================================================
+
+              Do not rely on the previous smoothed path here.
+
+              The robot has physically changed position and possibly
+              orientation, so compute a completely new route from
+              the new pose to the original goal.
+            -->
+
+            <ComputePathToPose
+              goal="{goal}"
+              path="{raw_path}"
+              planner_id="{selected_planner}"
+              error_code_id="{compute_path_error_code}"/>
+
+
+            <!--
+              Smooth the newly generated escape/recovery path.
+            -->
+
+            <SmoothPath
+              unsmoothed_path="{raw_path}"
+              smoothed_path="{smoothed_path}"
+              smoother_id="simple_smoother"
+              check_for_collisions="false"
+              error_code_id="{smoother_error_code}"/>
+
 
           </Sequence>
 
+
         </RecoveryNode>
+
 
       </PipelineSequence>
 
-      <!-- System-level recovery. -->
+
+      <!--
+        ==========================================================
+        SYSTEM-LEVEL RECOVERY
+        ==========================================================
+
+        This remains as the final recovery layer after:
+
+          - path planning,
+          - smoothing,
+          - controller contextual recovery,
+          - and progressive obstacle escape
+
+        have not solved the failure.
+
+        The original Nav2-style system recovery remains available:
+
+          1. Clear costmaps.
+          2. Spin.
+          3. Wait.
+          4. Back up.
+      -->
+
       <Sequence name="SystemRecovery">
 
+
+        <!--
+          Verify that a known planner/controller/smoother failure
+          exists for which recovery may help.
+        -->
+
         <Fallback name="RecoveryNeeded">
+
 
           <WouldAControllerRecoveryHelp
             error_code="{follow_path_error_code}"/>
 
+
           <WouldAPlannerRecoveryHelp
             error_code="{compute_path_error_code}"/>
+
 
           <WouldASmootherRecoveryHelp
             error_code="{smoother_error_code}"/>
 
+
         </Fallback>
+
+
+        <!--
+          Allow an updated goal to interrupt recovery immediately.
+        -->
 
         <ReactiveFallback name="RecoveryFallback">
 
+
           <GoalUpdated/>
 
-          <RoundRobin name="RecoveryActions">
+
+          <!--
+            Cycle through system recovery actions.
+          -->
+
+          <RoundRobin
+            name="RecoveryActions">
+
+
+            <!--
+              ====================================================
+              SYSTEM RECOVERY 1:
+              CLEAR BOTH COSTMAPS
+              ====================================================
+            -->
 
             <Sequence name="ClearingActions">
+
 
               <ClearEntireCostmap
                 name="ClearLocalCostmap-Subtree"
                 service_name="local_costmap/clear_entirely_local_costmap"/>
 
+
               <ClearEntireCostmap
                 name="ClearGlobalCostmap-Subtree"
                 service_name="global_costmap/clear_entirely_global_costmap"/>
 
+
             </Sequence>
+
+
+            <!--
+              ====================================================
+              SYSTEM RECOVERY 2:
+              IN-PLACE 90-DEGREE SPIN
+              ====================================================
+            -->
 
             <Spin
               spin_dist="1.57"
+              time_allowance="10.0"
               error_code_id="{spin_error_code}"/>
+
+
+            <!--
+              ====================================================
+              SYSTEM RECOVERY 3:
+              WAIT FOR TEMPORARY OBSTACLE TO MOVE
+              ====================================================
+            -->
 
             <Wait
               wait_duration="5.0"/>
 
+
+            <!--
+              ====================================================
+              SYSTEM RECOVERY 4:
+              BACK UP
+              ====================================================
+            -->
+
             <BackUp
               backup_dist="0.30"
               backup_speed="0.15"
-              error_code_id="{backup_code_id}"/>
+              time_allowance="6.0"
+              error_code_id="{backup_error_code}"/>
+
 
           </RoundRobin>
 
+
         </ReactiveFallback>
+
 
       </Sequence>
 
+
     </RecoveryNode>
 
+
   </BehaviorTree>
+
 
 </root>

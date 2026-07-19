@@ -24,3 +24,15 @@ gazebo-ros-actor-plugin/
 # Third-party external repositories
 /aws-robomaker-bookstore-world/
 /gazebo-ros-actor-plugin/
+
+# ROS 2 generated directories
+
+# Python-generated files
+*.py[cod]
+
+# Runtime and diagnostic output
+*.gv
+
+# Editor and temporary files
+*.swp
+*.swo
