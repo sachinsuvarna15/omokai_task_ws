@@ -718,7 +718,7 @@ def generate_launch_description():
         'src',
         'omokai_robot_sim',
         'rviz',
-        'single_robot_nav2_bookstore.rviz',
+        'multirobot_bookstore_nav2.rviz',
     )
 
     required_files = [
@@ -843,6 +843,49 @@ def generate_launch_description():
             {
                 'use_sim_time': True,
                 'frame_prefix': 'omokai_tb3_rgbd2/',
+            },
+        ],
+    )
+
+
+    # ==================================================
+    # JOINT STATES FOR EXTRA ROBOT WHEELS
+    #
+    # These publishers provide positions for:
+    #   wheel_left_joint
+    #   wheel_right_joint
+    #
+    # Their relative joint_states topics become:
+    #   /omokai_tb3_rgbd1/joint_states
+    #   /omokai_tb3_rgbd2/joint_states
+    # ==================================================
+
+    robot_2_joint_state_publisher = Node(
+        package='joint_state_publisher',
+        executable='joint_state_publisher',
+        namespace='omokai_tb3_rgbd1',
+        name='joint_state_publisher',
+        output='screen',
+        parameters=[
+            robot_description,
+            {
+                'use_sim_time': True,
+                'rate': 30.0,
+            },
+        ],
+    )
+
+    robot_3_joint_state_publisher = Node(
+        package='joint_state_publisher',
+        executable='joint_state_publisher',
+        namespace='omokai_tb3_rgbd2',
+        name='joint_state_publisher',
+        output='screen',
+        parameters=[
+            robot_description,
+            {
+                'use_sim_time': True,
+                'rate': 30.0,
             },
         ],
     )
@@ -1169,10 +1212,8 @@ def generate_launch_description():
             '-d',
             rviz_config,
         ],
-        # The RViz Nav2 Goal tool controls robot_1 in Phase 1.
-        remappings=[
-            ('/navigate_to_pose', '/robot_1/navigate_to_pose'),
-        ],
+        # Visualization only. Multi-robot goal selection is
+        # handled by the agent navigation manager.
     )
 
     start_localization_after_robots = RegisterEventHandler(
@@ -1287,6 +1328,11 @@ def generate_launch_description():
             actions=[
                 robot_2_state_publisher,
                 robot_3_state_publisher,
+
+                # Publish the continuous wheel-joint states required by
+                # robot_state_publisher and the RViz Robot Model display.
+                robot_2_joint_state_publisher,
+                robot_3_joint_state_publisher,
             ],
         ),
 
