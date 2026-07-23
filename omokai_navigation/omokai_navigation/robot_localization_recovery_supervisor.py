@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import copy
+import fcntl
 import heapq
 import math
 import time
@@ -321,6 +322,22 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.declare_parameter('occupied_threshold', 65)
         self.declare_parameter('scan_tf_timeout_sec', 0.05)
         self.declare_parameter('scan_processing_delay_sec', 0.05)
+
+        # CPU_OPT_PHASE1_ADAPTIVE_SCAN_SCORING
+        # Healthy navigation uses a low-rate scan score. Suspected mismatch and
+        # every recovery state automatically return to the original 5 Hz rate.
+        self.declare_parameter('healthy_scan_score_rate_hz', 2.0)
+        self.declare_parameter('recovery_scan_score_rate_hz', 5.0)
+        self.declare_parameter('diagnostic_publish_rate_hz', 1.0)
+        self.declare_parameter('healthy_particle_process_rate_hz', 1.0)
+        self.declare_parameter('recovery_particle_process_rate_hz', 5.0)
+
+        # CPU_PHASE3_ACTIVE_ONLY_MONITORING
+        self.declare_parameter('scan_monitor_active_only', True)
+        self.declare_parameter('active_scan_max_beams', 36)
+        self.declare_parameter('idle_control_work_rate_hz', 1.0)
+        self.declare_parameter('idle_particle_processing_enabled', False)
+
         self.declare_parameter('require_particle_cloud', True)
         self.declare_parameter('require_ground_truth', True)
         self.declare_parameter('require_scan_alignment', True)
@@ -574,12 +591,70 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.occupied_threshold = int(self.get_parameter('occupied_threshold').value)
         self.scan_tf_timeout_sec = float(self.get_parameter('scan_tf_timeout_sec').value)
         self.scan_processing_delay_sec = float(self.get_parameter('scan_processing_delay_sec').value)
+        self.healthy_scan_score_rate_hz = float(
+            self.get_parameter('healthy_scan_score_rate_hz').value
+        )
+        self.recovery_scan_score_rate_hz = float(
+            self.get_parameter('recovery_scan_score_rate_hz').value
+        )
+        self.diagnostic_publish_rate_hz = float(
+            self.get_parameter('diagnostic_publish_rate_hz').value
+        )
+        self.healthy_particle_process_rate_hz = float(
+            self.get_parameter('healthy_particle_process_rate_hz').value
+        )
+        self.recovery_particle_process_rate_hz = float(
+            self.get_parameter('recovery_particle_process_rate_hz').value
+        )
+
+        # CPU_PHASE3_ACTIVE_ONLY_MONITORING
+        self.scan_monitor_active_only = bool(
+            self.get_parameter('scan_monitor_active_only').value
+        )
+        self.active_scan_max_beams = int(
+            self.get_parameter('active_scan_max_beams').value
+        )
+        self.idle_control_work_rate_hz = float(
+            self.get_parameter('idle_control_work_rate_hz').value
+        )
+        self.idle_particle_processing_enabled = bool(
+            self.get_parameter(
+                'idle_particle_processing_enabled'
+            ).value
+        )
         self.require_particle_cloud = bool(self.get_parameter('require_particle_cloud').value)
         self.require_ground_truth = bool(self.get_parameter('require_ground_truth').value)
         self.require_scan_alignment = bool(self.get_parameter('require_scan_alignment').value)
         self.require_odom_for_stop = bool(self.get_parameter('require_odom_for_stop').value)
         if self.check_rate_hz <= 0.0:
             self.check_rate_hz = 5.0
+        self.healthy_scan_score_rate_hz = max(
+            0.2, self.healthy_scan_score_rate_hz
+        )
+        self.recovery_scan_score_rate_hz = max(
+            self.healthy_scan_score_rate_hz,
+            self.recovery_scan_score_rate_hz,
+        )
+        self.diagnostic_publish_rate_hz = max(
+            0.2, self.diagnostic_publish_rate_hz
+        )
+        self.healthy_particle_process_rate_hz = max(
+            0.2, self.healthy_particle_process_rate_hz
+        )
+        self.recovery_particle_process_rate_hz = max(
+            self.healthy_particle_process_rate_hz,
+            self.recovery_particle_process_rate_hz,
+        )
+
+        # CPU_PHASE3_ACTIVE_ONLY_MONITORING
+        self.active_scan_max_beams = max(
+            self.min_scan_beams,
+            min(self.max_scan_beams, self.active_scan_max_beams),
+        )
+        self.idle_control_work_rate_hz = max(
+            0.2,
+            min(self.check_rate_hz, self.idle_control_work_rate_hz),
+        )
         if self.stable_checks_required < 1:
             self.stable_checks_required = 1
         if self.stop_checks_required < 1:
@@ -883,6 +958,10 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.map_origin_sin = 0.0
         self.map_occupied = None
         self.map_distance_field: Optional[List[float]] = None
+        # Exact scan metric cache, indexed by endpoint map cell. The original
+        # nearest-cell search depends only on this cell, so caching preserves
+        # identical scores while avoiding repeated neighborhood scans.
+        self.map_exact_distance_cache: Optional[List[float]] = None
         self.scan_search_offsets: List[Tuple[int, int, float]] = []
         self.latest_refinement_scan_points_base: List[Tuple[float, float]] = []
         self.latest_refinement_scan_receive_time_sec: Optional[float] = None
@@ -890,7 +969,13 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.latest_scan_mean_obstacle_distance: Optional[float] = None
         self.latest_scan_valid_beam_count = 0
         self.latest_scan_receive_time_sec: Optional[float] = None
-        self.pending_scans: Deque[LaserScan] = deque(maxlen=20)
+        # CPU_PHASE3_ACTIVE_ONLY_MONITORING
+        # A delayed scan score must always use the newest available sample.
+        self.pending_scans: Deque[LaserScan] = deque(maxlen=1)
+        self.last_scan_score_wall_time: Optional[float] = None
+        self.last_idle_control_work_wall_time: Optional[float] = None
+        self.last_particle_process_wall_time: Optional[float] = None
+        self.last_diagnostic_publish_wall_time: Optional[float] = None
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.spin_client = ActionClient(self, Spin, '/spin')
@@ -987,6 +1072,21 @@ class RobotLocalizationRecoverySupervisor(Node):
 
         self.state_pub = self.create_publisher(String, '/omokai/localization_state', retained_output_qos)
         self.ready_pub = self.create_publisher(Bool, '/omokai/localization_ready', retained_output_qos)
+        # SYNCHRONIZED_THREE_ROBOT_GT_TRIGGER
+        # A persistent mismatch on one robot asks every other ACTIVE robot that
+        # currently has the same fresh severe mismatch to enter no-spin GT
+        # recovery in the same callback interval.
+        self.group_recovery_trigger_pub = self.create_publisher(
+            String,
+            '/omokai/localization/group_recovery_trigger',
+            10,
+        )
+        self.group_recovery_trigger_sub = self.create_subscription(
+            String,
+            '/omokai/localization/group_recovery_trigger',
+            self.group_recovery_trigger_callback,
+            10,
+        )
         self.particle_position_spread_pub = self.create_publisher(Float32, '/omokai/particle_position_spread', 10)
         self.particle_yaw_spread_pub = self.create_publisher(Float32, '/omokai/particle_yaw_spread', 10)
         self.particle_effective_ratio_pub = self.create_publisher(Float32, '/omokai/particle_effective_ratio', 10)
@@ -2275,19 +2375,28 @@ class RobotLocalizationRecoverySupervisor(Node):
         return response
 
     def set_2d_pose_from_gt_callback(self, request, response):
-        """High-level trusted 2D-pose command for future Mission Manager / LLM use.
+        """Start the direct no-spin GT/LaserScan alignment pipeline.
 
-        The caller does not provide x/y/yaw. The supervisor uses the latest fresh
-        Gazebo ground-truth pose, transforms it into the Nav2 map frame using
-        T_map_world, publishes /initialpose, then runs the same proven full-spin,
-        physical-stop, and strict stationary-validation pipeline.
+        DIRECT_NO_SPIN_GT_ALIGNMENT_ONLY
+
+        This is deliberately the same bounded path used by the active-navigation
+        LaserScan guard:
+          - save/cancel an active NavigateToPose goal when necessary;
+          - wait until odometry proves the robot is stopped;
+          - freeze one fresh Gazebo GT pose;
+          - publish the GT-derived /initialpose;
+          - wait for a completely fresh LaserScan;
+          - locally refine x/y/yaw against /map when the raw GT seed is not aligned;
+          - resume the exact saved goal only after scan alignment is proven.
+
+        No AMCL global reinitialization and no Nav2 Spin action are used here.
         """
         del request
 
         if self.recovery_is_active():
             response.success = False
             response.message = (
-                'Localization recovery is already active. '
+                'GT LaserScan alignment is already active. '
                 f'mode={self.recovery_mode}, state={self.state}'
             )
             return response
@@ -2295,7 +2404,8 @@ class RobotLocalizationRecoverySupervisor(Node):
         if not self.map_received:
             response.success = False
             response.message = (
-                'Cannot set 2D pose from Gazebo GT because /map has not been received yet.'
+                'Cannot start direct GT LaserScan alignment because /map has not '
+                'been received yet.'
             )
             return response
 
@@ -2306,30 +2416,42 @@ class RobotLocalizationRecoverySupervisor(Node):
         ):
             response.success = False
             response.message = (
-                'Cannot set 2D pose from Gazebo GT because fresh '
-                '/omokai/robot_ground_truth_pose data is not available.'
+                'Cannot start direct GT LaserScan alignment because fresh Gazebo '
+                'ground-truth data is unavailable.'
             )
             return response
 
-        self.begin_gt_pose_from_gt_command(
-            trigger_source='SERVICE_OR_LLM_SET_2D_POSE_FROM_GT',
-            trigger_reason=(
-                'Explicit trusted 2D pose request: use fresh Gazebo GT, transform '
-                'world -> map, publish /initialpose, then run full refinement and strict validation.'
-            ),
+        trigger_source = 'SERVICE_DIRECT_NO_SPIN_GT_ALIGNMENT'
+        trigger_reason = (
+            'Explicit direct GT LaserScan alignment request. Probabilistic AMCL '
+            'global relocalization and recovery spin are intentionally disabled.'
         )
 
+        if self.cancel_navigation_before_recovery and self.navigation_active:
+            self.begin_navigation_preemption_for_recovery(
+                trigger_source=trigger_source,
+                trigger_reason=trigger_reason,
+                post_cancel_action=self.PENDING_ACTION_GT_FALLBACK,
+            )
+            response.success = True
+            response.message = (
+                'Direct no-spin GT LaserScan alignment started. The active '
+                'NavigateToPose goal will be saved and canceled first, then resumed '
+                'only after fresh scan-to-map alignment is proven.'
+            )
+            return response
+
+        self.global_recovery_trigger_source = trigger_source
+        self.global_recovery_trigger_reason = trigger_reason
+        self.start_gt_fallback(trigger_reason)
+
         response.success = True
-        if self.navigation_active and self.cancel_navigation_before_recovery:
-            response.message = (
-                'Trusted GT 2D-pose localization started. Active NavigateToPose will be '
-                'saved and canceled first, then resumed after successful localization.'
-            )
-        else:
-            response.message = (
-                'Trusted GT 2D-pose localization started. The supervisor will publish '
-                '/initialpose from fresh Gazebo GT and run full strict refinement.'
-            )
+        response.message = (
+            'Direct no-spin GT LaserScan alignment started. The supervisor will '
+            'wait for physical stop, seed AMCL from fresh GT, locally refine the '
+            'pose against /map when needed, and accept only after a fresh LaserScan '
+            'is aligned. No global relocalization or spin will run.'
+        )
         return response
 
     def begin_gt_pose_from_gt_command(self, trigger_source: str, trigger_reason: str):
@@ -2382,7 +2504,7 @@ class RobotLocalizationRecoverySupervisor(Node):
         )
 
         msg = PoseWithCovarianceStamped()
-        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.stamp = Time().to_msg()  # latest available TF; avoids future extrapolation
         msg.header.frame_id = 'map'
         msg.pose.pose = gt_map_pose
         msg.pose.covariance = [0.0] * 36
@@ -2465,31 +2587,87 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.navigation_scan_guard_pause_start_time_sec = None
         self.navigation_scan_guard_total_paused_sec = 0.0
 
+    def navigation_alignment_is_severe_now(self) -> bool:
+        """Return True only for fresh severe scan or GT localization evidence."""
+        scan_score_fresh = (
+            self.latest_scan_receive_time_sec is not None
+            and self.is_recent(self.latest_scan_receive_time_sec)
+            and self.latest_scan_match_ratio is not None
+            and self.latest_scan_mean_obstacle_distance is not None
+        )
+        gt_error_fresh = (
+            self.latest_ground_truth_receive_time_sec is not None
+            and self.is_recent(self.latest_ground_truth_receive_time_sec)
+            and self.latest_gt_position_error is not None
+            and self.latest_gt_yaw_error is not None
+        )
+
+        severe_scan = bool(
+            scan_score_fresh
+            and self.latest_scan_match_ratio
+            < self.navigation_scan_guard_match_ratio_min
+            and self.latest_scan_mean_obstacle_distance
+            > self.navigation_scan_guard_mean_distance_max
+        )
+        severe_gt = bool(
+            gt_error_fresh
+            and (
+                self.latest_gt_position_error
+                > self.auto_health_gt_position_error_max
+                or self.latest_gt_yaw_error
+                > self.auto_health_gt_yaw_error_max
+            )
+        )
+        return severe_scan or severe_gt
+
+    def publish_group_recovery_trigger(self, reason: str) -> None:
+        message = String()
+        message.data = (
+            f'{self.get_namespace()}|{time.monotonic():.6f}|{reason}'
+        )
+        self.group_recovery_trigger_pub.publish(message)
+
+    def group_recovery_trigger_callback(self, message: String) -> None:
+        """Join a synchronized recovery only when this active robot is also bad."""
+        if not self.navigation_scan_guard_enabled:
+            return
+        if self.recovery_is_active():
+            return
+        if not self.navigation_active:
+            return
+        if self.abort_health_check_pending:
+            return
+        if not self.navigation_alignment_is_severe_now():
+            return
+
+        reason = (
+            'Synchronized multi-robot GT fallback requested by '
+            f'{message.data}. This active robot also has fresh severe '
+            'scan/GT localization mismatch, so it is joining immediately.'
+        )
+        self.get_logger().error('==========================================')
+        self.get_logger().error('SYNCHRONIZED GROUP GT ALIGNMENT TRIGGERED')
+        self.get_logger().error(reason)
+        self.get_logger().error('==========================================')
+        self.reset_navigation_scan_guard_state()
+        self.begin_navigation_preemption_for_recovery(
+            trigger_source='SYNCHRONIZED_GROUP_GT_FALLBACK',
+            trigger_reason=reason,
+            post_cancel_action=self.PENDING_ACTION_GT_FALLBACK,
+        )
+
     def evaluate_navigation_scan_guard_and_maybe_trigger_alignment_recovery(self):
-        """Protect active navigation from sustained severe scan/map misalignment.
+        """Stop and repair persistent localization divergence during navigation.
 
-        Policy:
-            - Only runs while localization is READY and NavigateToPose is active.
-            - A severe scan deviation starts a grace window; the robot continues moving
-              during that window so AMCL / TF can recover naturally.
-            - If fresh scans recover before the grace window expires, nothing is
-              canceled and the timer resets.
-            - If severe deviation remains continuous for the full grace duration and
-              minimum sample count, the active goal is saved, navigation is canceled
-              so the robot physically stops, and direct no-spin GT fallback is started.
-            - Navigation resumes only after a fresh scan is proven aligned with /map.
-
-        This watchdog intentionally uses only a severe, persistent scan mismatch. It is
-        separate from the normal GT-based ghosting detector because the user explicitly
-        wants scan/map alignment repaired even when the robot's physical GT pose is
-        otherwise correct.
+        This guard is shared by robot_1, robot_2 and robot_3. It does not use global
+        AMCL relocalization and it never starts a Spin action.
         """
         if not self.navigation_scan_guard_enabled:
             self.reset_navigation_scan_guard_state()
             return
 
-        if self.state != self.STATE_READY or not self.localization_ready:
-            self.reset_navigation_scan_guard_state()
+        # Do not start a second alignment while one is already running.
+        if self.recovery_is_active():
             return
 
         if not self.navigation_active:
@@ -2499,121 +2677,123 @@ class RobotLocalizationRecoverySupervisor(Node):
         if self.abort_health_check_pending:
             return
 
-        if self.latest_scan_receive_time_sec is None:
+        now = self.now_sec()
+
+        # WALL_CLOCK_TEN_SECOND_NAVIGATION_GUARD
+        # The grace period is ten actual elapsed seconds, independent of
+        # Gazebo real-time factor. ROS/simulation time is still used elsewhere.
+        wall_now = time.monotonic()
+
+        scan_score_fresh = (
+            self.latest_scan_receive_time_sec is not None
+            and self.is_recent(self.latest_scan_receive_time_sec)
+            and self.latest_scan_match_ratio is not None
+            and self.latest_scan_mean_obstacle_distance is not None
+        )
+
+        gt_error_fresh = (
+            self.latest_ground_truth_receive_time_sec is not None
+            and self.is_recent(self.latest_ground_truth_receive_time_sec)
+            and self.latest_gt_position_error is not None
+            and self.latest_gt_yaw_error is not None
+        )
+
+        if not scan_score_fresh and not gt_error_fresh:
             return
+
+        evidence_time = max(
+            self.latest_scan_receive_time_sec
+            if scan_score_fresh and self.latest_scan_receive_time_sec is not None
+            else -1.0,
+            self.latest_ground_truth_receive_time_sec
+            if gt_error_fresh and self.latest_ground_truth_receive_time_sec is not None
+            else -1.0,
+        )
 
         if (
             self.navigation_scan_guard_last_scan_time_sec is not None
-            and self.latest_scan_receive_time_sec
-            <= self.navigation_scan_guard_last_scan_time_sec
+            and evidence_time <= self.navigation_scan_guard_last_scan_time_sec
         ):
             return
 
-        self.navigation_scan_guard_last_scan_time_sec = (
-            self.latest_scan_receive_time_sec
-        )
+        self.navigation_scan_guard_last_scan_time_sec = evidence_time
 
-        if not self.is_recent(self.latest_scan_receive_time_sec):
-            return
+        # EXACT_TEN_SECOND_GT_ALIGNMENT_POLICY
+        # Do not pause the 10-second mismatch window while the robot is turning.
+        # A transient turn can still recover naturally inside the same 10-second grace.
+        self.navigation_scan_guard_pause_start_time_sec = None
+        self.navigation_scan_guard_total_paused_sec = 0.0
 
-        if (
-            self.latest_scan_match_ratio is None
-            or self.latest_scan_mean_obstacle_distance is None
-        ):
-            return
-
-        # Pause, rather than erase, an already accumulated severe-scan window
-        # while the robot rotates faster than the configured limit. This prevents a
-        # brief threshold crossing from resetting several seconds of real bad evidence,
-        # while still avoiding false accumulation during rapid turns.
-        now = self.now_sec()
-        if (
-            self.latest_angular_speed is not None
-            and self.latest_angular_speed
-            > self.navigation_scan_guard_max_angular_speed
-        ):
-            if (
-                self.navigation_scan_guard_suspect_start_time_sec is not None
-                and self.navigation_scan_guard_pause_start_time_sec is None
-            ):
-                self.navigation_scan_guard_pause_start_time_sec = now
-                self.get_logger().info(
-                    'NAVIGATION SCAN GUARD | ROTATION PAUSED | '
-                    f'angular_speed={self.latest_angular_speed:.4f} rad/s > '
-                    f'{self.navigation_scan_guard_max_angular_speed:.4f} rad/s | '
-                    'preserving existing bad-history instead of clearing it.'
-                )
-            return
-
-        if self.navigation_scan_guard_pause_start_time_sec is not None:
-            paused_for = max(
-                0.0,
-                now - self.navigation_scan_guard_pause_start_time_sec,
-            )
-            self.navigation_scan_guard_total_paused_sec += paused_for
-            self.navigation_scan_guard_pause_start_time_sec = None
-            self.get_logger().info(
-                'NAVIGATION SCAN GUARD | ROTATION PAUSE ENDED | '
-                f'paused_for={paused_for:.2f} sim s | '
-                'resuming the previous severe-scan grace window.'
-            )
-
-        severe_bad = (
-            self.latest_scan_match_ratio
+        severe_scan = bool(
+            scan_score_fresh
+            and self.latest_scan_match_ratio
             < self.navigation_scan_guard_match_ratio_min
             and self.latest_scan_mean_obstacle_distance
             > self.navigation_scan_guard_mean_distance_max
         )
 
+        # This fallback closes the failure mode observed on all three robots:
+        # the map pose can be many metres from Gazebo while exact-time scan scoring
+        # is unavailable. Fresh GT is simulation ground truth and is safe to use as
+        # independent evidence that AMCL / map->odom is wrong.
+        severe_gt = bool(
+            gt_error_fresh
+            and (
+                self.latest_gt_position_error
+                > self.auto_health_gt_position_error_max
+                or self.latest_gt_yaw_error
+                > self.auto_health_gt_yaw_error_max
+            )
+        )
+
+        severe_bad = severe_scan or severe_gt
+
         if not severe_bad:
             if self.navigation_scan_guard_suspect_start_time_sec is not None:
-                elapsed = (
-                    now - self.navigation_scan_guard_suspect_start_time_sec
+                elapsed = max(
+                    0.0,
+                    wall_now - self.navigation_scan_guard_suspect_start_time_sec,
                 )
                 self.get_logger().info(
-                    'NAVIGATION SCAN GUARD | RECOVERED NATURALLY | '
-                    f'severe deviation cleared after {elapsed:.2f} sim s | '
-                    f'scan_match={self.latest_scan_match_ratio:.4f} | '
-                    f'scan_mean_dist={self.latest_scan_mean_obstacle_distance:.4f} m | '
-                    'navigation continues without cancellation.'
+                    'NAVIGATION ALIGNMENT GUARD | RECOVERED NATURALLY | '
+                    f'after={elapsed:.2f} real s | navigation continues.'
                 )
             self.reset_navigation_scan_guard_state()
             return
 
         if self.navigation_scan_guard_suspect_start_time_sec is None:
-            self.navigation_scan_guard_suspect_start_time_sec = now
+            self.navigation_scan_guard_suspect_start_time_sec = wall_now
             self.navigation_scan_guard_bad_check_count = 0
             self.get_logger().warn(
-                'NAVIGATION SCAN GUARD | SEVERE DEVIATION DETECTED | '
-                f'giving scan/TF localization {self.navigation_scan_guard_grace_sec:.2f} '
-                'sim s to recover naturally before stopping navigation | '
-                f'scan_match={self.latest_scan_match_ratio:.4f} | '
-                f'scan_mean_dist={self.latest_scan_mean_obstacle_distance:.4f} m'
+                'NAVIGATION ALIGNMENT GUARD | PERSISTENT MISMATCH SUSPECTED | '
+                f'grace={self.navigation_scan_guard_grace_sec:.2f} real s | '
+                f'severe_scan={severe_scan} | severe_gt={severe_gt} | '
+                f'scan_match={self.latest_scan_match_ratio} | '
+                f'scan_mean={self.latest_scan_mean_obstacle_distance} | '
+                f'gt_pos={self.latest_gt_position_error} m | '
+                f'gt_yaw={self.latest_gt_yaw_error} rad'
             )
 
         self.navigation_scan_guard_bad_check_count += 1
         elapsed = max(
             0.0,
-            now
-            - self.navigation_scan_guard_suspect_start_time_sec
-            - self.navigation_scan_guard_total_paused_sec,
+            wall_now - self.navigation_scan_guard_suspect_start_time_sec,
         )
 
         if (
             self.navigation_scan_guard_last_log_time_sec is None
-            or now - self.navigation_scan_guard_last_log_time_sec
+            or wall_now - self.navigation_scan_guard_last_log_time_sec
             >= self.navigation_scan_guard_log_interval_sec
         ):
             self.get_logger().warn(
-                'NAVIGATION SCAN GUARD | WAITING FOR NATURAL REALIGNMENT | '
+                'NAVIGATION ALIGNMENT GUARD | WAITING FOR NATURAL REALIGNMENT | '
                 f'bad={self.navigation_scan_guard_bad_check_count}/'
-                f'{self.navigation_scan_guard_bad_checks_required} minimum | '
-                f'continuous_bad={elapsed:.2f}/'
-                f'{self.navigation_scan_guard_grace_sec:.2f} sim s | '
-                f'scan_match={self.latest_scan_match_ratio:.4f} | '
-                f'scan_mean_dist={self.latest_scan_mean_obstacle_distance:.4f} m'
+                f'{self.navigation_scan_guard_bad_checks_required} | '
+                f'elapsed={elapsed:.2f}/'
+                f'{self.navigation_scan_guard_grace_sec:.2f} real s | '
+                f'severe_scan={severe_scan} | severe_gt={severe_gt}'
             )
-            self.navigation_scan_guard_last_log_time_sec = now
+            self.navigation_scan_guard_last_log_time_sec = wall_now
 
         if (
             elapsed < self.navigation_scan_guard_grace_sec
@@ -2623,32 +2803,30 @@ class RobotLocalizationRecoverySupervisor(Node):
             return
 
         reason = (
-            'Active navigation LaserScan remained severely misaligned with /map for '
-            f'{elapsed:.2f} continuous simulation seconds across '
+            'Active navigation localization remained persistently misaligned for '
+            f'{elapsed:.2f} real seconds across '
             f'{self.navigation_scan_guard_bad_check_count} fresh checks. '
-            f'scan_match={self.latest_scan_match_ratio:.4f} '
-            f'(< {self.navigation_scan_guard_match_ratio_min:.4f}), '
-            f'scan_mean_distance={self.latest_scan_mean_obstacle_distance:.4f} m '
-            f'(> {self.navigation_scan_guard_mean_distance_max:.4f} m). '
-            'Navigation must stop first; then trusted GT will force the localization '
-            'transform / laser alignment before the same saved goal resumes.'
+            f'severe_scan={severe_scan}, severe_gt={severe_gt}, '
+            f'scan_match={self.latest_scan_match_ratio}, '
+            f'scan_mean_distance={self.latest_scan_mean_obstacle_distance}, '
+            f'gt_position_error={self.latest_gt_position_error}, '
+            f'gt_yaw_error={self.latest_gt_yaw_error}. '
+            'The selected robot will stop, receive a direct no-spin GT seed, '
+            'prove fresh LaserScan alignment, and then resume the saved goal.'
         )
 
         self.get_logger().error('==========================================')
-        self.get_logger().error('NAVIGATION SCAN ALIGNMENT RECOVERY TRIGGERED')
+        self.get_logger().error('DIRECT GT LASER ALIGNMENT TRIGGERED')
         self.get_logger().error(reason)
-        self.get_logger().error(
-            'Saving current NavigateToPose goal, canceling navigation to stop the robot, '
-            'then starting DIRECT NO-SPIN GT LASER ALIGNMENT.'
-        )
         self.get_logger().error('==========================================')
 
+        # Tell every other active robot with the same fresh severe evidence to
+        # cancel and enter GT fallback now, rather than waiting for separate
+        # per-robot scheduling to serialize the recovery.
+        self.publish_group_recovery_trigger(reason)
         self.reset_navigation_scan_guard_state()
-
-        # Force direct GT alignment for this specific navigation-time scan failure.
-        # Do not spend a probabilistic AMCL global attempt first.
         self.begin_navigation_preemption_for_recovery(
-            trigger_source='NAVIGATION_SCAN_ALIGNMENT_GUARD',
+            trigger_source='NAVIGATION_ALIGNMENT_GUARD_ALL_ROBOTS',
             trigger_reason=reason,
             post_cancel_action=self.PENDING_ACTION_GT_FALLBACK,
         )
@@ -3325,7 +3503,7 @@ class RobotLocalizationRecoverySupervisor(Node):
         )
 
         msg = PoseWithCovarianceStamped()
-        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.stamp = Time().to_msg()  # latest available TF; avoids future extrapolation
         msg.header.frame_id = 'map'
         msg.pose.pose = gt_map_pose
         msg.pose.covariance = [0.0] * 36
@@ -3511,6 +3689,36 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.latest_amcl_yaw_std = self.variance_to_std(covariance[35])
 
     def particle_cloud_callback(self, msg: ParticleCloud):
+        wall_now = time.monotonic()
+        recovery_active = self.state not in (
+            self.STATE_READY,
+            self.STATE_IDLE,
+            self.STATE_FAILED,
+        )
+
+        # CPU_PHASE3_ACTIVE_ONLY_MONITORING
+        # The configured multi-robot policy uses GT + scan alignment while
+        # navigating. Full AMCL particle statistics are required only during
+        # explicit recovery / verification or an abort-health diagnosis.
+        if (
+            not recovery_active
+            and not self.abort_health_check_pending
+            and not self.idle_particle_processing_enabled
+        ):
+            return
+        rate_hz = (
+            self.recovery_particle_process_rate_hz
+            if recovery_active
+            else self.healthy_particle_process_rate_hz
+        )
+        if (
+            self.last_particle_process_wall_time is not None
+            and wall_now - self.last_particle_process_wall_time
+            < 1.0 / rate_hz
+        ):
+            return
+        self.last_particle_process_wall_time = wall_now
+
         particles = list(msg.particles)
         if not particles:
             return
@@ -3567,6 +3775,9 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.map_origin_cos = math.cos(self.map_origin_yaw)
         self.map_origin_sin = math.sin(self.map_origin_yaw)
         self.map_occupied = bytearray((1 if int(value) >= self.occupied_threshold else 0 for value in msg.data))
+        self.map_exact_distance_cache = [math.nan] * (
+            self.map_width * self.map_height
+        )
         self.build_scan_search_offsets()
         self.build_map_distance_field()
         self.map_received = True
@@ -3912,6 +4123,13 @@ class RobotLocalizationRecoverySupervisor(Node):
         )
 
     def run_gt_fallback_local_refinement(self) -> bool:
+        # Run this robot's bounded trusted-GT refinement independently.
+        # Raw GT seeding and the reduced local scan search can run in parallel
+        # for robot_1, robot_2 and robot_3. There is no shared cross-robot lock.
+        # PARALLEL_FAST_GT_REFINEMENT
+        return self._run_gt_fallback_local_refinement_unlocked()
+
+    def _run_gt_fallback_local_refinement_unlocked(self) -> bool:
         """Search a bounded map pose around frozen GT and publish the best candidate.
 
         Returns True only when a refined pose was actually published. The new pose is
@@ -4111,6 +4329,14 @@ class RobotLocalizationRecoverySupervisor(Node):
         if grid is None:
             return None
         center_x, center_y = grid
+        center_index = center_y * self.map_width + center_x
+
+        if self.map_exact_distance_cache is not None:
+            cached = self.map_exact_distance_cache[center_index]
+            if not math.isnan(cached):
+                return None if math.isinf(cached) else cached
+
+        result = None
         for offset_x, offset_y, distance in self.scan_search_offsets:
             test_x = center_x + offset_x
             test_y = center_y + offset_y
@@ -4118,60 +4344,138 @@ class RobotLocalizationRecoverySupervisor(Node):
                 continue
             index = test_y * self.map_width + test_x
             if self.map_occupied[index]:
-                return distance
-        return None
+                result = distance
+                break
+
+        if self.map_exact_distance_cache is not None:
+            self.map_exact_distance_cache[center_index] = (
+                math.inf if result is None else result
+            )
+        return result
+
+    def scan_monitoring_needed(self) -> bool:
+        recovery_active = self.state not in (
+            self.STATE_READY,
+            self.STATE_IDLE,
+            self.STATE_FAILED,
+        )
+
+        return bool(
+            recovery_active
+            or self.navigation_active
+            or self.navigation_scan_guard_suspect_start_time_sec is not None
+            or self.abort_health_check_pending
+        )
 
     def scan_callback(self, msg: LaserScan):
-        # Keep scoring scans not only during localization recovery, but also while
-        # localization is READY. The automatic health monitor runs in STATE_READY
-        # and needs continuously refreshed scan-map metrics to detect ghosting.
-        if self.state not in (
-            self.STATE_SPINNING,
-            self.STATE_VERIFYING,
-            self.STATE_VERIFYING_GT_ALIGNMENT,
-            self.STATE_READY,
-        ):
-            return
+        # CPU_PHASE3_ACTIVE_ONLY_MONITORING
         if not self.map_received:
             return
+
+        if (
+            self.scan_monitor_active_only
+            and not self.scan_monitoring_needed()
+        ):
+            self.pending_scans.clear()
+            return
+
+        # deque(maxlen=1) retains only the newest scan.
         self.pending_scans.append(msg)
 
     def process_pending_scan(self):
-        # STATE_READY must remain enabled here for the same reason as scan_callback:
-        # without fresh scored scans, evaluate_ready_health_and_maybe_trigger_recovery()
-        # never receives a new health sample and therefore cannot auto-trigger.
-        if self.state not in (
-            self.STATE_SPINNING,
-            self.STATE_VERIFYING,
-            self.STATE_VERIFYING_GT_ALIGNMENT,
-            self.STATE_READY,
-        ):
-            return
+        """Score delayed scans at an adaptive CPU-safe rate."""
         if not self.pending_scans or not self.map_received:
             return
+
+        # CPU_PHASE3_ACTIVE_ONLY_MONITORING
+        if (
+            self.scan_monitor_active_only
+            and not self.scan_monitoring_needed()
+        ):
+            self.pending_scans.clear()
+            return
+
+        wall_now = time.monotonic()
+        high_rate_needed = (
+            self.state not in (
+                self.STATE_READY,
+                self.STATE_IDLE,
+                self.STATE_FAILED,
+            )
+            or self.navigation_scan_guard_suspect_start_time_sec is not None
+            or self.abort_health_check_pending
+        )
+        rate_hz = (
+            self.recovery_scan_score_rate_hz
+            if high_rate_needed
+            else self.healthy_scan_score_rate_hz
+        )
+        if (
+            self.last_scan_score_wall_time is not None
+            and wall_now - self.last_scan_score_wall_time < 1.0 / rate_hz
+        ):
+            return
+
         now = self.now_sec()
         selected_scan = None
+
         while self.pending_scans:
             candidate = self.pending_scans[0]
             candidate_time = self.stamp_to_sec(candidate.header.stamp)
             candidate_age = now - candidate_time
+
             if candidate_age < self.scan_processing_delay_sec:
                 break
+
             selected_scan = self.pending_scans.popleft()
+
         if selected_scan is None:
             return
-        self.score_scan_against_map(selected_scan)
 
-    def score_scan_against_map(self, msg: LaserScan):
+        self.last_scan_score_wall_time = wall_now
+        beam_limit = (
+            self.max_scan_beams
+            if high_rate_needed
+            else self.active_scan_max_beams
+        )
+        self.score_scan_against_map(
+            selected_scan,
+            max_beams=beam_limit,
+        )
+
+    def score_scan_against_map(
+        self,
+        msg: LaserScan,
+        max_beams: Optional[int] = None,
+    ):
         scan_frame = msg.header.frame_id.strip()
         if not scan_frame:
             return
+        scan_time = Time.from_msg(msg.header.stamp)
         try:
-            scan_time = Time.from_msg(msg.header.stamp)
-            transform = self.tf_buffer.lookup_transform('map', scan_frame, scan_time, timeout=Duration(seconds=self.scan_tf_timeout_sec))
-        except Exception as exc:
-            self.log_scan_tf_warning(str(exc))
-            return
+            transform = self.tf_buffer.lookup_transform(
+                'map',
+                scan_frame,
+                scan_time,
+                timeout=Duration(seconds=self.scan_tf_timeout_sec),
+            )
+        except Exception as exact_exc:
+            try:
+                # ros_gz scan stamps and AMCL / odom TF publication can be offset by
+                # a small amount. Use the latest coherent transform rather than
+                # dropping every scan score. The 10-second persistent guard prevents
+                # one approximate sample from triggering recovery.
+                transform = self.tf_buffer.lookup_transform(
+                    'map',
+                    scan_frame,
+                    Time(),
+                    timeout=Duration(seconds=self.scan_tf_timeout_sec),
+                )
+            except Exception as latest_exc:
+                self.log_scan_tf_warning(
+                    f'exact={exact_exc}; latest={latest_exc}'
+                )
+                return
         translation = transform.transform.translation
         rotation = transform.transform.rotation
         transform_x = float(translation.x)
@@ -4191,73 +4495,92 @@ class RobotLocalizationRecoverySupervisor(Node):
             valid_indices.append(index)
         if len(valid_indices) < self.min_scan_beams:
             return
-        if len(valid_indices) > self.max_scan_beams:
+        beam_limit = (
+            self.max_scan_beams
+            if max_beams is None
+            else max(
+                self.min_scan_beams,
+                min(self.max_scan_beams, int(max_beams)),
+            )
+        )
+
+        if len(valid_indices) > beam_limit:
             selected_indices = []
-            step = len(valid_indices) / float(self.max_scan_beams)
-            for sample_index in range(self.max_scan_beams):
+            step = len(valid_indices) / float(beam_limit)
+            for sample_index in range(beam_limit):
                 source_index = int(sample_index * step)
                 source_index = min(source_index, len(valid_indices) - 1)
                 selected_indices.append(valid_indices[source_index])
         else:
             selected_indices = valid_indices
 
-        # Build a localization-independent scan representation in base_footprint for
-        # bounded local pose refinement. The exact map<-scan TF remains the source of
-        # truth for normal validation; this base-frame copy is used only to evaluate
-        # candidate map poses after the robot has been physically stopped.
-        refinement_points_base: List[Tuple[float, float]] = []
-        try:
-            base_scan_transform = self.tf_buffer.lookup_transform(
-                self.gt_fallback_refinement_base_frame,
-                scan_frame,
-                scan_time,
-                timeout=Duration(seconds=self.scan_tf_timeout_sec),
+        # Build base-frame scan points only while GT fallback is actually
+        # settling/verifying. The second TF lookup and point conversion are not
+        # needed during normal healthy navigation.
+        refinement_needed = (
+            self.gt_fallback_local_refinement_enabled
+            and self.state in (
+                self.STATE_SETTLING_AFTER_GT_INITIALPOSE,
+                self.STATE_VERIFYING_GT_ALIGNMENT,
             )
-            base_translation = base_scan_transform.transform.translation
-            base_rotation = base_scan_transform.transform.rotation
-            base_scan_x = float(base_translation.x)
-            base_scan_y = float(base_translation.y)
-            base_scan_yaw = self.quaternion_to_yaw(
-                float(base_rotation.x),
-                float(base_rotation.y),
-                float(base_rotation.z),
-                float(base_rotation.w),
-            )
-            base_cos = math.cos(base_scan_yaw)
-            base_sin = math.sin(base_scan_yaw)
+        )
+        if refinement_needed:
+            refinement_points_base: List[Tuple[float, float]] = []
+            try:
+                try:
+                    base_scan_transform = self.tf_buffer.lookup_transform(
+                        self.gt_fallback_refinement_base_frame,
+                        scan_frame,
+                        scan_time,
+                        timeout=Duration(seconds=self.scan_tf_timeout_sec),
+                    )
+                except Exception:
+                    base_scan_transform = self.tf_buffer.lookup_transform(
+                        self.gt_fallback_refinement_base_frame,
+                        scan_frame,
+                        Time(),
+                        timeout=Duration(seconds=self.scan_tf_timeout_sec),
+                    )
+                base_translation = base_scan_transform.transform.translation
+                base_rotation = base_scan_transform.transform.rotation
+                base_scan_x = float(base_translation.x)
+                base_scan_y = float(base_translation.y)
+                base_scan_yaw = self.quaternion_to_yaw(
+                    float(base_rotation.x),
+                    float(base_rotation.y),
+                    float(base_rotation.z),
+                    float(base_rotation.w),
+                )
+                base_cos = math.cos(base_scan_yaw)
+                base_sin = math.sin(base_scan_yaw)
 
-            for beam_index in selected_indices:
-                scan_range = float(msg.ranges[beam_index])
-                beam_angle = (
-                    float(msg.angle_min)
-                    + float(beam_index) * float(msg.angle_increment)
-                )
-                scan_x = scan_range * math.cos(beam_angle)
-                scan_y = scan_range * math.sin(beam_angle)
-                point_base_x = (
-                    base_scan_x + base_cos * scan_x - base_sin * scan_y
-                )
-                point_base_y = (
-                    base_scan_y + base_sin * scan_x + base_cos * scan_y
-                )
-                refinement_points_base.append(
-                    (point_base_x, point_base_y)
-                )
-        except Exception as exc:
-            now_for_warning = self.now_sec()
-            if (
-                self.last_scan_tf_warning_time_sec is None
-                or now_for_warning - self.last_scan_tf_warning_time_sec >= 2.0
-            ):
-                self.get_logger().warn(
-                    'Could not prepare base-frame scan points for local GT fallback '
-                    f'refinement: {exc}'
-                )
-                self.last_scan_tf_warning_time_sec = now_for_warning
+                for beam_index in selected_indices:
+                    scan_range = float(msg.ranges[beam_index])
+                    beam_angle = (
+                        float(msg.angle_min)
+                        + float(beam_index) * float(msg.angle_increment)
+                    )
+                    scan_x = scan_range * math.cos(beam_angle)
+                    scan_y = scan_range * math.sin(beam_angle)
+                    refinement_points_base.append((
+                        base_scan_x + base_cos * scan_x - base_sin * scan_y,
+                        base_scan_y + base_sin * scan_x + base_cos * scan_y,
+                    ))
+            except Exception as exc:
+                now_for_warning = self.now_sec()
+                if (
+                    self.last_scan_tf_warning_time_sec is None
+                    or now_for_warning - self.last_scan_tf_warning_time_sec >= 2.0
+                ):
+                    self.get_logger().warn(
+                        'Could not prepare base-frame scan points for local GT '
+                        f'fallback refinement: {exc}'
+                    )
+                    self.last_scan_tf_warning_time_sec = now_for_warning
 
-        if len(refinement_points_base) >= self.min_scan_beams:
-            self.latest_refinement_scan_points_base = refinement_points_base
-            self.latest_refinement_scan_receive_time_sec = self.now_sec()
+            if len(refinement_points_base) >= self.min_scan_beams:
+                self.latest_refinement_scan_points_base = refinement_points_base
+                self.latest_refinement_scan_receive_time_sec = self.now_sec()
 
         matched_count = 0
         obstacle_distances = []
@@ -4268,7 +4591,9 @@ class RobotLocalizationRecoverySupervisor(Node):
             scan_y = scan_range * math.sin(beam_angle)
             endpoint_map_x = transform_x + transform_cos * scan_x - transform_sin * scan_y
             endpoint_map_y = transform_y + transform_sin * scan_x + transform_cos * scan_y
-            nearest_distance = self.nearest_occupied_distance(endpoint_map_x, endpoint_map_y)
+            nearest_distance = self.nearest_occupied_distance(
+                endpoint_map_x, endpoint_map_y
+            )
             if nearest_distance is None:
                 effective_distance = self.scan_search_max_distance
             else:
@@ -4296,32 +4621,52 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.last_scan_tf_warning_time_sec = now
 
     def update_derived_metrics(self):
-        if self.latest_amcl_position_std is not None:
-            self.amcl_position_std_pub.publish(self.make_float_msg(self.latest_amcl_position_std))
-        if self.latest_amcl_yaw_std is not None:
-            self.amcl_yaw_std_pub.publish(self.make_float_msg(self.latest_amcl_yaw_std))
-        if self.latest_particle_position_spread is not None:
-            self.particle_position_spread_pub.publish(self.make_float_msg(self.latest_particle_position_spread))
-        if self.latest_particle_yaw_spread is not None:
-            self.particle_yaw_spread_pub.publish(self.make_float_msg(self.latest_particle_yaw_spread))
-        if self.latest_particle_effective_ratio is not None:
-            self.particle_effective_ratio_pub.publish(self.make_float_msg(self.latest_particle_effective_ratio))
-        if self.latest_amcl_pose is None or self.latest_ground_truth_pose is None:
+        # Keep the internal GT error current for safety decisions, but publish
+        # diagnostic-only topics at a lower rate to reduce Python + DDS load.
+        if self.latest_amcl_pose is not None and self.latest_ground_truth_pose is not None:
+            amcl_pose = self.latest_amcl_pose
+            gt_pose = self.transform_ground_truth_to_map_pose()
+            if gt_pose is not None:
+                dx = float(amcl_pose.position.x) - float(gt_pose.position.x)
+                dy = float(amcl_pose.position.y) - float(gt_pose.position.y)
+                self.latest_gt_position_error = math.hypot(dx, dy)
+                amcl_yaw = self.quaternion_to_yaw(
+                    float(amcl_pose.orientation.x),
+                    float(amcl_pose.orientation.y),
+                    float(amcl_pose.orientation.z),
+                    float(amcl_pose.orientation.w),
+                )
+                gt_yaw = self.quaternion_to_yaw(
+                    float(gt_pose.orientation.x),
+                    float(gt_pose.orientation.y),
+                    float(gt_pose.orientation.z),
+                    float(gt_pose.orientation.w),
+                )
+                self.latest_gt_yaw_error = abs(
+                    self.normalize_angle(amcl_yaw - gt_yaw)
+                )
+
+        wall_now = time.monotonic()
+        if (
+            self.last_diagnostic_publish_wall_time is not None
+            and wall_now - self.last_diagnostic_publish_wall_time
+            < 1.0 / self.diagnostic_publish_rate_hz
+        ):
             return
-        amcl_pose = self.latest_amcl_pose
-        gt_pose = self.transform_ground_truth_to_map_pose()
-        if gt_pose is None:
-            return
-        dx = float(amcl_pose.position.x) - float(gt_pose.position.x)
-        dy = float(amcl_pose.position.y) - float(gt_pose.position.y)
-        gt_position_error = math.hypot(dx, dy)
-        amcl_yaw = self.quaternion_to_yaw(float(amcl_pose.orientation.x), float(amcl_pose.orientation.y), float(amcl_pose.orientation.z), float(amcl_pose.orientation.w))
-        gt_yaw = self.quaternion_to_yaw(float(gt_pose.orientation.x), float(gt_pose.orientation.y), float(gt_pose.orientation.z), float(gt_pose.orientation.w))
-        gt_yaw_error = abs(self.normalize_angle(amcl_yaw - gt_yaw))
-        self.latest_gt_position_error = gt_position_error
-        self.latest_gt_yaw_error = gt_yaw_error
-        self.gt_position_error_pub.publish(self.make_float_msg(gt_position_error))
-        self.gt_yaw_error_pub.publish(self.make_float_msg(gt_yaw_error))
+        self.last_diagnostic_publish_wall_time = wall_now
+
+        diagnostic_values = (
+            (self.latest_amcl_position_std, self.amcl_position_std_pub),
+            (self.latest_amcl_yaw_std, self.amcl_yaw_std_pub),
+            (self.latest_particle_position_spread, self.particle_position_spread_pub),
+            (self.latest_particle_yaw_spread, self.particle_yaw_spread_pub),
+            (self.latest_particle_effective_ratio, self.particle_effective_ratio_pub),
+            (self.latest_gt_position_error, self.gt_position_error_pub),
+            (self.latest_gt_yaw_error, self.gt_yaw_error_pub),
+        )
+        for value, publisher in diagnostic_values:
+            if value is not None:
+                publisher.publish(self.make_float_msg(value))
 
     def is_recent(self, receive_time_sec: Optional[float]) -> bool:
         if receive_time_sec is None:
@@ -4791,25 +5136,66 @@ class RobotLocalizationRecoverySupervisor(Node):
         return (localization_good, failures)
 
     def control_loop(self):
+        # CPU_PHASE3_ACTIVE_ONLY_MONITORING
+        terminal_state = self.state in (
+            self.STATE_READY,
+            self.STATE_IDLE,
+            self.STATE_FAILED,
+        )
+        completely_idle = bool(
+            terminal_state
+            and not self.navigation_active
+            and self.navigation_scan_guard_suspect_start_time_sec is None
+            and not self.abort_health_check_pending
+            and not self.navigation_resume_pending
+            and not self.navigation_resume_send_in_flight
+            and self.saved_navigation_goal is None
+        )
+
+        if completely_idle:
+            wall_now = time.monotonic()
+            if (
+                self.last_idle_control_work_wall_time is not None
+                and (
+                    wall_now - self.last_idle_control_work_wall_time
+                    < 1.0 / self.idle_control_work_rate_hz
+                )
+            ):
+                return
+            self.last_idle_control_work_wall_time = wall_now
+
         self.process_pending_scan()
         self.update_derived_metrics()
+
+        # EXACT_TEN_SECOND_GT_ALIGNMENT_POLICY
+        # Runtime alignment protection must also operate when a supervisor remained
+        # IDLE or FAILED after startup. A robot can still receive a NavigateToPose goal
+        # in those states, so the guard cannot be restricted to LOCALIZATION_READY.
         if self.state == self.STATE_READY:
             self.try_resume_saved_navigation()
 
-            # First protect active navigation from a sustained severe scan/map
-            # misalignment. This watchdog gives natural recovery time, then safely
-            # stops navigation and forces no-spin GT alignment before goal resume.
+        if self.state in (
+            self.STATE_READY,
+            self.STATE_IDLE,
+            self.STATE_FAILED,
+        ):
             self.evaluate_navigation_scan_guard_and_maybe_trigger_alignment_recovery()
-            if self.state != self.STATE_READY:
+
+            # The guard changes state immediately when the 10-second grace expires.
+            if self.state not in (
+                self.STATE_READY,
+                self.STATE_IDLE,
+                self.STATE_FAILED,
+            ):
                 return
 
-            self.evaluate_abort_health_check_and_maybe_recover()
-            if self.state != self.STATE_READY:
-                return
+            if self.state == self.STATE_READY:
+                self.evaluate_abort_health_check_and_maybe_recover()
+                if self.state != self.STATE_READY:
+                    return
 
-            self.evaluate_ready_health_and_maybe_trigger_recovery()
-            return
-        if self.state in (self.STATE_IDLE, self.STATE_FAILED):
+                self.evaluate_ready_health_and_maybe_trigger_recovery()
+
             return
 
         if self.state == self.STATE_WAITING_FOR_NAV_GOAL_CAPTURE:

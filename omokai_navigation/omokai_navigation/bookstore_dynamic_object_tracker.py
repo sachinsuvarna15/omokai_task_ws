@@ -23,7 +23,7 @@ class BookstoreDynamicObjectTracker(Node):
         # ==================================================
 
         self.declare_parameter('frame_id', 'odom')
-        self.declare_parameter('marker_publish_rate_hz', 5.0)
+        self.declare_parameter('marker_publish_rate_hz', 1.0)
 
         self.frame_id = self.get_parameter('frame_id').value
         self.marker_publish_rate_hz = float(
@@ -32,9 +32,9 @@ class BookstoreDynamicObjectTracker(Node):
 
         if self.marker_publish_rate_hz <= 0.0:
             self.get_logger().warn(
-                'marker_publish_rate_hz must be > 0. Using 5.0 Hz.'
+                'marker_publish_rate_hz must be > 0. Using 1.0 Hz.'
             )
-            self.marker_publish_rate_hz = 5.0
+            self.marker_publish_rate_hz = 1.0
 
         self.marker_publish_period = 1.0 / self.marker_publish_rate_hz
 

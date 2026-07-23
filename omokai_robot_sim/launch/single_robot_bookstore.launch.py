@@ -13,6 +13,10 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
 
+    # FULL_FAST_SAFE_BASE_STARTUP_V2
+    # Every original feature remains enabled. Only fixed
+    # startup waits have been shortened.
+
     home = os.path.expanduser('~')
 
     # ==================================================
@@ -178,7 +182,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=8.0,
+            period=1.0,
             actions=[
                 IncludeLaunchDescription(
                     PythonLaunchDescriptionSource(
@@ -194,7 +198,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=10.0,
+            period=1.0,
             actions=[
                 Node(
                     package='robot_state_publisher',
@@ -268,7 +272,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=12.0,
+            period=1.5,
             actions=[
                 Node(
                     package='omokai_navigation',
@@ -306,7 +310,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=22.0,
+            period=2.0,
             actions=[
                 Node(
                     package='ros_gz_sim',
@@ -324,7 +328,7 @@ def generate_launch_description():
                         '-y',
                         '6.801538944244385',
                         '-z',
-                        '0.20',
+                        '0.04',
                         '-Y',
                         '-1.57'
                     ],
@@ -339,7 +343,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=28.0,
+            period=6.0,
             actions=[
 
                 # ------------------------------------------
@@ -384,8 +388,21 @@ def generate_launch_description():
                 	name='human_occupancy_grid',
                 	output='screen',
                 	parameters=[
-                		{'use_sim_time': True}
-                	]
+                    {
+                        'use_sim_time': True,
+
+                        # CPU_SAFE_HUMAN_ACTIVE_CLOUD_PARAMS
+                        # Preserve original single-robot responsiveness while
+                        # retaining low-cost processing when no human goal is active.
+                        'active_cloud_rate_hz': 10.0,
+                        'active_point_stride': 3,
+                        'active_grid_publish_period_sec': 0.50,
+
+                        'idle_cloud_rate_hz': 1.0,
+                        'idle_point_stride': 8,
+                        'idle_grid_publish_period_sec': 2.0,
+                    }
+                ]
                 ),
             ]
         ),
@@ -395,7 +412,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=32.0,
+            period=6.5,
             actions=[
                 Node(
                     package='omokai_navigation',
@@ -415,7 +432,7 @@ def generate_launch_description():
         # ==================================================
 
         TimerAction(
-            period=38.0,
+            period=7.0,
             actions=[
                 Node(
                     package='omokai_navigation',
@@ -424,7 +441,11 @@ def generate_launch_description():
                     output='screen',
                     parameters=[
                         {'frame_id': 'actor_odom'},
-                        {'use_sim_time': True}
+                        {'use_sim_time': True},
+
+                        # CPU_PHASE2_MARKER_RATES
+                        # Visualization only; not used by human Nav2 control.
+                        {'marker_publish_rate_hz': 1.0},
                     ]
                 )
             ]

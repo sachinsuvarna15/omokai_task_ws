@@ -162,7 +162,7 @@ def generate_launch_description():
     #
     # Maximum output:
     #
-    #     100 messages/sec wall time
+    #     50 messages/sec wall time
     #
     # This keeps:
     #
@@ -183,7 +183,7 @@ def generate_launch_description():
         arguments=[
             'messages',
             '/clock_raw',
-            '100.0',
+            '50.0',
             '/clock',
         ],
 

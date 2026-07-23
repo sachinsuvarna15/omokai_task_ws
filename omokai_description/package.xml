@@ -7,6 +7,8 @@
   <maintainer email="sachinsuvarna155@gmail.com">sachin</maintainer>
   <license>TODO: License declaration</license>
 
+  <exec_depend>omokai_gazebo_motion_lock</exec_depend>
+
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
   <test_depend>ament_pep257</test_depend>

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import math
+import time
 
 import rclpy
 from rclpy.duration import Duration
@@ -13,6 +14,7 @@ from rclpy.qos import (
 )
 from rclpy.time import Time
 
+from action_msgs.msg import GoalStatus, GoalStatusArray
 from nav_msgs.msg import OccupancyGrid
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
@@ -144,12 +146,42 @@ class HumanOccupancyGrid(Node):
         # POINT CLOUD PERFORMANCE SETTINGS
         # ==================================================
 
-        # 23040 raw points / stride 3 ~= 7680 processed points per cloud.
-        self.point_stride = 3
+        # CPU_OPT_PHASE1_HUMAN_ADAPTIVE_CLOUD
+        # CPU_SAFE_HUMAN_ACTIVE_RESPONSIVENESS
+        # Active navigation: 10 Hz, stride 3.
+        # Idle background mode remains 1 Hz, stride 8.
+        # Full responsiveness while the human has an active Nav2 action; low
+        # background cost while the human stack is idle.
+        self.declare_parameter('active_cloud_rate_hz', 10.0)
+        self.declare_parameter('idle_cloud_rate_hz', 1.0)
+        self.declare_parameter('active_point_stride', 3)
+        self.declare_parameter('idle_point_stride', 8)
+        self.declare_parameter('active_grid_publish_period_sec', 0.50)
+        self.declare_parameter('idle_grid_publish_period_sec', 2.0)
 
-        # Publish the combined global occupancy grid at 2 Hz simulation time.
-        # Local filtered cloud is still published for every processed cloud.
-        self.global_grid_publish_period = 0.50
+        self.active_cloud_rate_hz = max(
+            1.0, float(self.get_parameter('active_cloud_rate_hz').value)
+        )
+        self.idle_cloud_rate_hz = max(
+            0.2, float(self.get_parameter('idle_cloud_rate_hz').value)
+        )
+        self.active_point_stride = max(
+            1, int(self.get_parameter('active_point_stride').value)
+        )
+        self.idle_point_stride = max(
+            self.active_point_stride,
+            int(self.get_parameter('idle_point_stride').value),
+        )
+        self.active_grid_publish_period = max(
+            0.1,
+            float(self.get_parameter('active_grid_publish_period_sec').value),
+        )
+        self.idle_grid_publish_period = max(
+            self.active_grid_publish_period,
+            float(self.get_parameter('idle_grid_publish_period_sec').value),
+        )
+        self.human_navigation_active = False
+        self.last_processed_cloud_wall_time = None
         self.last_grid_publish_time_sec = None
 
         # Global PointCloud2 is only for visualization/debugging and is costly.
@@ -221,6 +253,19 @@ class HumanOccupancyGrid(Node):
             map_qos,
         )
 
+        action_status_qos = QoSProfile(
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=10,
+        )
+        self.human_nav_status_sub = self.create_subscription(
+            GoalStatusArray,
+            '/human_nav2/navigate_to_pose/_action/status',
+            self.human_navigation_status_callback,
+            action_status_qos,
+        )
+
         # ==================================================
         # PUBLISHERS
         # ==================================================
@@ -276,11 +321,11 @@ class HumanOccupancyGrid(Node):
             f'{self.resolution:.2f} m/cell'
         )
         self.get_logger().info(
-            f'Point stride: {self.point_stride}'
+            f'Point stride active/idle: {self.active_point_stride}/{self.idle_point_stride}'
         )
         self.get_logger().info(
             f'Global grid publish period: '
-            f'{self.global_grid_publish_period:.2f} s '
+            f'{self.active_grid_publish_period:.2f}/{self.idle_grid_publish_period:.2f} s active/idle '
             '(simulation time)'
         )
         self.get_logger().info(
@@ -433,11 +478,51 @@ class HumanOccupancyGrid(Node):
                 f'{exc}'
             )
 
+    def human_navigation_status_callback(self, msg: GoalStatusArray):
+        active_statuses = {
+            GoalStatus.STATUS_ACCEPTED,
+            GoalStatus.STATUS_EXECUTING,
+            GoalStatus.STATUS_CANCELING,
+        }
+        active = any(
+            status.status in active_statuses
+            for status in msg.status_list
+        )
+        if active and not self.human_navigation_active:
+            # Process the next cloud immediately when a goal starts.
+            self.last_processed_cloud_wall_time = None
+        self.human_navigation_active = active
+
     # ==================================================
     # 3D POINT CLOUD CALLBACK
     # ==================================================
 
     def pointcloud_callback(self, msg: PointCloud2):
+        wall_now = time.monotonic()
+        cloud_rate_hz = (
+            self.active_cloud_rate_hz
+            if self.human_navigation_active
+            else self.idle_cloud_rate_hz
+        )
+        if (
+            self.last_processed_cloud_wall_time is not None
+            and wall_now - self.last_processed_cloud_wall_time
+            < 1.0 / cloud_rate_hz
+        ):
+            return
+        self.last_processed_cloud_wall_time = wall_now
+
+        point_stride = (
+            self.active_point_stride
+            if self.human_navigation_active
+            else self.idle_point_stride
+        )
+        grid_publish_period = (
+            self.active_grid_publish_period
+            if self.human_navigation_active
+            else self.idle_grid_publish_period
+        )
+
         if not msg.header.frame_id:
             self.get_logger().warn(
                 '/human/scan/points has empty frame_id'
@@ -507,8 +592,8 @@ class HumanOccupancyGrid(Node):
             raw_count += 1
 
             if (
-                self.point_stride > 1
-                and point_index % self.point_stride != 0
+                point_stride > 1
+                and point_index % point_stride != 0
             ):
                 continue
 
@@ -695,7 +780,7 @@ class HumanOccupancyGrid(Node):
             or now_sec < self.last_grid_publish_time_sec
             or (
                 now_sec - self.last_grid_publish_time_sec
-                >= self.global_grid_publish_period
+                >= grid_publish_period
             )
         )
 

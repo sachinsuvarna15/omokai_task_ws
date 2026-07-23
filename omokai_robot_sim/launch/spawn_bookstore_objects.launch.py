@@ -27,6 +27,14 @@ def spawn_entity(name, model_path, x, y, z, roll=0.0, pitch=0.0, yaw=0.0):
 
 def generate_launch_description():
 
+    # RELIABLE_VISUAL_OBJECT_SPAWN_V1
+    # Keep the proven visual-model loading schedule while
+    # the remaining navigation startup runs in parallel.
+
+    # FULL_FAST_SAFE_ENTITY_STARTUP_V2
+    # Every original entity remains enabled. Short staggered
+    # waits prevent a simultaneous Gazebo creation spike.
+
     home = os.path.expanduser('~')
 
     models_dir = os.path.join(

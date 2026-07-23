@@ -1,0 +1,59 @@
+<?xml version="1.0"?>
+
+<!--
+  Bounded recovery-resume tree used after GT recovery or path-aligned escape.
+
+  The router has already:
+    - stopped the robot;
+    - verified localization when applicable;
+    - cleared costmaps after obstacle escape;
+    - computed a valid path and aligned the robot to its initial heading.
+
+  This tree therefore performs one fresh plan and one FollowPath attempt.
+  It contains no Spin, BackUp, Wait, RoundRobin, or unbounded retry loop.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <Sequence name="OneFreshRecoveryPlanAndFollow">
+
+      <ControllerSelector
+        selected_controller="{selected_controller}"
+        default_controller="FollowPath"
+        topic_name="controller_selector"/>
+
+      <PlannerSelector
+        selected_planner="{selected_planner}"
+        default_planner="GridBased"
+        topic_name="planner_selector"/>
+
+      <ComputePathToPose
+        goal="{goal}"
+        path="{resume_raw_path}"
+        planner_id="{selected_planner}"
+        error_code_id="{compute_path_error_code}"/>
+
+      <Fallback name="UseSafeSmoothedOrFreshRawResumePath">
+
+        <SmoothPath
+          unsmoothed_path="{resume_raw_path}"
+          smoothed_path="{resume_follow_path}"
+          smoother_id="simple_smoother"
+          check_for_collisions="true"
+          error_code_id="{smoother_error_code}"/>
+
+        <ComputePathToPose
+          goal="{goal}"
+          path="{resume_follow_path}"
+          planner_id="{selected_planner}"
+          error_code_id="{compute_path_error_code}"/>
+
+      </Fallback>
+
+      <FollowPath
+        path="{resume_follow_path}"
+        controller_id="{selected_controller}"
+        error_code_id="{follow_path_error_code}"/>
+
+    </Sequence>
+  </BehaviorTree>
+</root>

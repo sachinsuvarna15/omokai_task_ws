@@ -36,3 +36,10 @@ gazebo-ros-actor-plugin/
 # Editor and temporary files
 *.swp
 *.swo
+
+# Local ROS build and patch-backup files
+/build/
+/install/
+/log/
+*.before_*
+*.bak_*

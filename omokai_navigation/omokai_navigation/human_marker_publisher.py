@@ -27,7 +27,7 @@ class HumanMarkerPublisher(Node):
         # PUBLISH RATE
         # ==================================================
 
-        self.publish_rate_hz = 10.0
+        self.publish_rate_hz = 2.0
 
         self.publish_period = (
             1.0 / self.publish_rate_hz

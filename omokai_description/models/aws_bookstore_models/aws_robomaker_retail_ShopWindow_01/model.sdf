@@ -8,10 +8,6 @@
         <mass>1</mass>
       </inertial>
 
-      <!--
-        Physical collision used by Gazebo physics.
-        The robot already collides with this mesh.
-      -->
       <collision name="collision">
         <geometry>
           <mesh>
@@ -21,9 +17,6 @@
         </geometry>
       </collision>
 
-      <!--
-        Normal visible shop-window mesh.
-      -->
       <visual name="visual">
         <geometry>
           <mesh>
@@ -33,40 +26,9 @@
         </geometry>
       </visual>
 
-      <!--
-        Lidar-only opaque visual.
-
-        Gazebo GPU lidar measures visual geometry, not collision geometry.
-        The existing transparent window can therefore be physically solid
-        while still being missed by the lidar.
-
-        This duplicate uses the collision mesh, so its geometry matches the
-        physical obstacle. Visibility flag 4 keeps it out of the normal Gazebo
-        GUI view (GUI visibility flag is 1) while the lidar's default visibility
-        mask still includes it.
-      -->
-      <visual name="lidar_only_window_visual">
-        <geometry>
-          <mesh>
-            <uri>model://aws_robomaker_retail_ShopWindow_01/meshes/aws_ShopWindow_01_collision.DAE</uri>
-            <scale>1 1 1</scale>
-          </mesh>
-        </geometry>
-
-        <material>
-          <ambient>0 0 0 1</ambient>
-          <diffuse>0 0 0 1</diffuse>
-          <specular>0 0 0 1</specular>
-          <emissive>0 0 0 1</emissive>
-        </material>
-
-        <cast_shadows>false</cast_shadows>
-        <visibility_flags>4</visibility_flags>
-      </visual>
-
     </link>
 
-    <static>1</static>
+    <static>true</static>
 
   </model>
 </sdf>

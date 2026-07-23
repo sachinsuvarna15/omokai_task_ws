@@ -30,6 +30,11 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'multi_robot_nav2_goal_router = omokai_navigation.multi_robot_nav2_goal_router:main',
+            'recovery_cmd_vel_gate = omokai_navigation.recovery_cmd_vel_gate:main',
+            'multi_robot_physical_stability_supervisor = omokai_navigation.multi_robot_physical_stability_supervisor:main',
+            'safe_shelf_escape = omokai_navigation.safe_shelf_escape:main',
+            'multi_robot_ground_truth_pose_publisher = omokai_navigation.multi_robot_ground_truth_pose_publisher:main',
             'robot_direct_nav_manager = omokai_navigation.robot_direct_nav_manager:main',
         	'human_marker_publisher = omokai_navigation.human_marker_publisher:main',
         	'bookstore_dynamic_object_tracker = omokai_navigation.bookstore_dynamic_object_tracker:main',
@@ -40,6 +45,7 @@ setup(
         	'human_nav2_goal_bridge = omokai_navigation.human_nav2_goal_bridge:main',
         	'robot_localization_recovery_supervisor = omokai_navigation.robot_localization_recovery_supervisor:main',
         	'robot_route_manager = omokai_navigation.robot_route_manager:main',
+            'multi_robot_route_manager = omokai_navigation.multi_robot_route_manager:main',
         	'agent_docking_manager = omokai_navigation.agent_docking_manager:main',
         	'human_route_manager = omokai_navigation.human_route_manager:main',
         	'agent_navigation_arbiter = omokai_navigation.agent_navigation_arbiter:main',
