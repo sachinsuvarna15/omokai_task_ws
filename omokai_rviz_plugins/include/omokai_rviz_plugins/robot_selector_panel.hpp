@@ -46,6 +46,10 @@ Q_SIGNALS:
   void routeResponseSignal(
     const QString & text);
 
+  // RVIZ_ROUTE_MODE_SELECTOR_V1
+  void routeModeSignal(
+    const QString & mode);
+
 private Q_SLOTS:
   // OMOKAI_PANEL_PAUSE_RESUME_V1
   void publishSelection();
@@ -59,11 +63,18 @@ private Q_SLOTS:
   void resumeRoute();
   void stopRoute();
 
+  // RVIZ_ROUTE_MODE_SELECTOR_V1
+  void applyRouteMode();
+
 private:
   QString selectedRouteTarget() const;
 
+  QString selectedRouteMode() const;
+
   void publishRouteCommand(
     const QString & action);
+
+  void publishRouteModeCommand();
 
   void activeRobotCallback(
     const std_msgs::msg::String::SharedPtr message);
@@ -136,6 +147,14 @@ private:
   rclcpp::Subscription<
     std_msgs::msg::String>::SharedPtr
   route_response_subscription_;
+
+  // RVIZ_ROUTE_MODE_SELECTOR_V1
+  // ROUTE_MODE_PENDING_SELECTION_FIX_V1
+  // The combo stores the user's pending selection. The label shows
+  // the mode currently accepted by the Route Manager.
+  QComboBox * route_mode_combo_;
+  QPushButton * route_mode_apply_button_;
+  QLabel * route_mode_active_label_;
 
   QComboBox * route_target_combo_;
 

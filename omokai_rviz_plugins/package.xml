@@ -27,7 +27,10 @@
   <depend>rclcpp_action</depend>
 
   <depend>nav2_msgs</depend>
+  <depend>geometry_msgs</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>omokai_fleet_interfaces</depend>
 
   <depend>rviz_common</depend>
   <depend>rviz_default_plugins</depend>

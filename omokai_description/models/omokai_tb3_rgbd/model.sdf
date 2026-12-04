@@ -135,7 +135,7 @@
       <sensor name="hls_lfcd_lds" type="gpu_lidar">
         <always_on>true</always_on>
         <visualize>false</visualize>
-        <pose>-0.032 0 0.171 0 0 0</pose>
+        <pose>-0.032 0 0.171 0 0 0</pose> <!-- LIDAR_FRAME_ALIGNMENT_V1_8_4_6A_CORRECTED: lidar_joint owns the base_scan placement -->
         <update_rate>10</update_rate>
         <topic>scan</topic>
         <gz_frame_id>base_scan</gz_frame_id>
@@ -189,10 +189,13 @@
           <!-- This friction pamareter don't contain reliable data!! -->
           <friction>
             <ode>
-              <mu>100000.0</mu>
-              <mu2>100000.0</mu2>
-              <fdir1>0 0 0</fdir1>
-              <slip1>0.0</slip1>
+              <mu>1.0</mu>
+              <mu2>1.0</mu2>
+              <fdir1>0 0 1</fdir1>
+              <!-- fdir1 follows the wheel axle: tiny lateral compliance -->
+              <slip1>0.001</slip1>
+              <!-- OMOKAI_OLD_PAUSE_RESUME_UNIFIED_FLEET_TRACTION_TUNED_V1: proven rolling slip restored; resume tuning is in the final cmd_vel gate. -->
+              <!-- rolling direction: no force-dependent longitudinal slip -->
               <slip2>0.0</slip2>
             </ode>
           </friction>
@@ -251,10 +254,12 @@
           <!-- This friction pamareter don't contain reliable data!! -->
           <friction>
             <ode>
-              <mu>100000.0</mu>
-              <mu2>100000.0</mu2>
-              <fdir1>0 0 0</fdir1>
-              <slip1>0.0</slip1>
+              <mu>1.0</mu>
+              <mu2>1.0</mu2>
+              <fdir1>0 0 1</fdir1>
+              <!-- fdir1 follows the wheel axle: tiny lateral compliance -->
+              <slip1>0.001</slip1>
+              <!-- rolling direction: no force-dependent longitudinal slip -->
               <slip2>0.0</slip2>
             </ode>
           </friction>
@@ -306,6 +311,16 @@
           </sphere>
         </geometry>
         <surface>
+          <!-- OMOKAI_CONTACT_PHYSICS_TEST_C_V1: low-friction support caster -->
+          <friction>
+            <ode>
+              <mu>0.01</mu>
+              <mu2>0.01</mu2>
+              <!-- Low caster friction is sufficient; no extra slip drift. -->
+              <slip1>0.001</slip1>
+              <slip2>0.001</slip2>
+            </ode>
+          </friction>
           <contact>
             <ode>
               <soft_cfm>0</soft_cfm>
@@ -433,6 +448,11 @@
     </joint>
 
 
+    <!-- OMOKAI_TEST_C4_DEEP_ONLY_SHORT_ESCAPE_NORMAL_NAV_V1 -->
+    <!-- OMOKAI_TEST_C5_PRESERVE_EXISTING_ALIGNMENT_V1 -->
+    <!-- Keep the proven anisotropic grip and deep-only short escape, but use a stable 1.0 m/s^2 DiffDrive acceleration ceiling. This prevents the 5.0 m/s^2 normal-navigation tilt/reset seen in Test C4 while remaining twice as responsive as Test C3. -->
+    <!-- Drive wheels keep tiny lateral compliance only. Longitudinal rolling
+         remains non-slipping so wheel odometry tracks chassis travel. -->
     <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
 
       <!-- wheels -->
@@ -444,7 +464,7 @@
       <wheel_radius>0.033</wheel_radius>
 
       <!-- limits -->
-      <max_linear_acceleration>5.0</max_linear_acceleration>
+      <max_linear_acceleration>1.0</max_linear_acceleration>
 
       <topic>cmd_vel</topic>
 

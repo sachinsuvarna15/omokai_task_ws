@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# OMOKAI_TEST_C7_V2_NO_POST_ESCAPE_ALIGNMENT_ESCAPE_FOLLOWPATH_GT_GUARD
 
 import copy
 import fcntl
@@ -223,6 +224,22 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.declare_parameter('navigation_scan_guard_max_angular_speed', 0.20)
         self.declare_parameter('navigation_scan_guard_log_interval_sec', 1.0)
 
+        # STATIONARY_LOCALIZATION_GUARD_V1_1
+        # Keep low-rate scan/GT validation active after Nav2 reports REACHED.
+        # This detects map->odom corruption while MotionLock still owns the
+        # proven anti-creep hold, before any later goal is allowed to move.
+        self.declare_parameter('stationary_ready_guard_enabled', True)
+        self.declare_parameter('stationary_ready_guard_grace_sec', 2.0)
+        self.declare_parameter('stationary_ready_guard_bad_checks_required', 3)
+        self.declare_parameter('stationary_ready_guard_log_interval_sec', 1.0)
+        self.declare_parameter('pre_goal_fail_closed_enabled', True)
+        self.declare_parameter('router_navigation_status_topic', '/omokai/navigation/robot_1/status')
+        self.declare_parameter('router_escape_follow_path_status', 'ESCAPE_PATH_FOLLOWING')
+        # RECOVERY_AWARE_SCAN_ISOLATION_V1
+        # Each robot owns its own AMCL and localization recovery. A recovery on one
+        # robot must not force healthy neighbours into a synchronized GT reseed.
+        self.declare_parameter('independent_robot_localization_recovery', True)
+
         # Small hysteresis / hold window for mission-active topics. This makes the
         # recovery decision tolerant of very brief false samples while route/follow/
         # docking state changes are propagating. It does not replace fixing duplicate
@@ -264,8 +281,46 @@ class RobotLocalizationRecoverySupervisor(Node):
         # on the map before resuming the saved navigation goal.
         self.declare_parameter('gt_fallback_scan_match_ratio_min', 0.85)
         self.declare_parameter('gt_fallback_scan_mean_obstacle_distance_max', 0.10)
-        self.declare_parameter('gt_fallback_republish_interval_sec', 1.0)
+        # GT_ALIGNMENT_UNINTERRUPTED_WINDOW_V1
+        self.declare_parameter('gt_fallback_republish_interval_sec', 25.0)
         self.declare_parameter('gt_fallback_alignment_max_reseed_cycles', 3)
+
+        # PHYSICAL_RECOVERY_DYNAMIC_GEOMETRY_OVERRIDE_V1_3
+        # During physical repose recovery, a movable object may be visible in
+        # LaserScan but absent from the static map. In simulation, fresh Gazebo
+        # GT + AMCL agreement remains the independent pose authority.
+        self.declare_parameter(
+            'physical_recovery_dynamic_geometry_override_enabled',
+            True,
+        )
+        self.declare_parameter(
+            'physical_recovery_dynamic_geometry_checks_required',
+            3,
+        )
+        self.declare_parameter(
+            'physical_recovery_dynamic_geometry_gt_position_error_max',
+            0.15,
+        )
+        self.declare_parameter(
+            'physical_recovery_dynamic_geometry_gt_yaw_error_max',
+            0.12,
+        )
+        self.declare_parameter(
+            'physical_recovery_dynamic_geometry_amcl_position_std_max',
+            0.15,
+        )
+        self.declare_parameter(
+            'physical_recovery_dynamic_geometry_amcl_yaw_std_max',
+            0.12,
+        )
+        self.declare_parameter(
+            'physical_recovery_dynamic_geometry_scan_match_ratio_min',
+            0.55,
+        )
+        self.declare_parameter(
+            'physical_recovery_dynamic_geometry_scan_mean_distance_max',
+            0.25,
+        )
 
         # Local scan-to-map refinement used only when the trusted GT seed does
         # not itself place the LaserScan correctly on the static Nav2 map.
@@ -273,7 +328,7 @@ class RobotLocalizationRecoverySupervisor(Node):
         # the occupancy-map distance field plus fresh stationary scan points.
         self.declare_parameter('gt_fallback_local_refinement_enabled', True)
         self.declare_parameter('gt_fallback_refinement_base_frame', 'base_footprint')
-        self.declare_parameter('gt_fallback_refinement_trigger_bad_scans', 1)
+        self.declare_parameter('gt_fallback_refinement_trigger_bad_scans', 3)
         self.declare_parameter('gt_fallback_refinement_max_attempts', 3)
         self.declare_parameter('gt_fallback_refinement_max_beams', 48)
         self.declare_parameter('gt_fallback_refinement_coarse_xy_radius', 3.0)
@@ -432,6 +487,30 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.navigation_scan_guard_log_interval_sec = float(
             self.get_parameter('navigation_scan_guard_log_interval_sec').value
         )
+        self.stationary_ready_guard_enabled = bool(
+            self.get_parameter('stationary_ready_guard_enabled').value
+        )
+        self.stationary_ready_guard_grace_sec = float(
+            self.get_parameter('stationary_ready_guard_grace_sec').value
+        )
+        self.stationary_ready_guard_bad_checks_required = int(
+            self.get_parameter('stationary_ready_guard_bad_checks_required').value
+        )
+        self.stationary_ready_guard_log_interval_sec = float(
+            self.get_parameter('stationary_ready_guard_log_interval_sec').value
+        )
+        self.pre_goal_fail_closed_enabled = bool(
+            self.get_parameter('pre_goal_fail_closed_enabled').value
+        )
+        self.router_navigation_status_topic = str(
+            self.get_parameter('router_navigation_status_topic').value
+        ).strip()
+        self.router_escape_follow_path_status = str(
+            self.get_parameter('router_escape_follow_path_status').value
+        ).strip().upper()
+        self.independent_robot_localization_recovery = bool(
+            self.get_parameter('independent_robot_localization_recovery').value
+        )
         self.mission_active_false_grace_sec = float(
             self.get_parameter('mission_active_false_grace_sec').value
         )
@@ -506,6 +585,47 @@ class RobotLocalizationRecoverySupervisor(Node):
         )
         self.gt_fallback_alignment_max_reseed_cycles = int(
             self.get_parameter('gt_fallback_alignment_max_reseed_cycles').value
+        )
+
+        self.physical_recovery_dynamic_geometry_override_enabled = bool(
+            self.get_parameter(
+                'physical_recovery_dynamic_geometry_override_enabled'
+            ).value
+        )
+        self.physical_recovery_dynamic_geometry_checks_required = int(
+            self.get_parameter(
+                'physical_recovery_dynamic_geometry_checks_required'
+            ).value
+        )
+        self.physical_recovery_dynamic_geometry_gt_position_error_max = float(
+            self.get_parameter(
+                'physical_recovery_dynamic_geometry_gt_position_error_max'
+            ).value
+        )
+        self.physical_recovery_dynamic_geometry_gt_yaw_error_max = float(
+            self.get_parameter(
+                'physical_recovery_dynamic_geometry_gt_yaw_error_max'
+            ).value
+        )
+        self.physical_recovery_dynamic_geometry_amcl_position_std_max = float(
+            self.get_parameter(
+                'physical_recovery_dynamic_geometry_amcl_position_std_max'
+            ).value
+        )
+        self.physical_recovery_dynamic_geometry_amcl_yaw_std_max = float(
+            self.get_parameter(
+                'physical_recovery_dynamic_geometry_amcl_yaw_std_max'
+            ).value
+        )
+        self.physical_recovery_dynamic_geometry_scan_match_ratio_min = float(
+            self.get_parameter(
+                'physical_recovery_dynamic_geometry_scan_match_ratio_min'
+            ).value
+        )
+        self.physical_recovery_dynamic_geometry_scan_mean_distance_max = float(
+            self.get_parameter(
+                'physical_recovery_dynamic_geometry_scan_mean_distance_max'
+            ).value
         )
 
         self.gt_fallback_local_refinement_enabled = bool(
@@ -731,6 +851,12 @@ class RobotLocalizationRecoverySupervisor(Node):
             self.navigation_scan_guard_max_angular_speed = 0.0
         if self.navigation_scan_guard_log_interval_sec < 0.0:
             self.navigation_scan_guard_log_interval_sec = 0.0
+        if self.stationary_ready_guard_grace_sec < 0.0:
+            self.stationary_ready_guard_grace_sec = 0.0
+        if self.stationary_ready_guard_bad_checks_required < 1:
+            self.stationary_ready_guard_bad_checks_required = 1
+        if self.stationary_ready_guard_log_interval_sec < 0.0:
+            self.stationary_ready_guard_log_interval_sec = 0.0
         if self.mission_active_false_grace_sec < 0.0:
             self.mission_active_false_grace_sec = 0.0
         if self.navigation_goal_capture_timeout_sec < 0.0:
@@ -771,10 +897,42 @@ class RobotLocalizationRecoverySupervisor(Node):
             self.gt_fallback_republish_interval_sec = 1.0
         if self.gt_fallback_alignment_max_reseed_cycles < 0:
             self.gt_fallback_alignment_max_reseed_cycles = 0
+        if self.physical_recovery_dynamic_geometry_checks_required < 1:
+            self.physical_recovery_dynamic_geometry_checks_required = 1
+        self.physical_recovery_dynamic_geometry_gt_position_error_max = max(
+            0.0,
+            self.physical_recovery_dynamic_geometry_gt_position_error_max,
+        )
+        self.physical_recovery_dynamic_geometry_gt_yaw_error_max = max(
+            0.0,
+            self.physical_recovery_dynamic_geometry_gt_yaw_error_max,
+        )
+        self.physical_recovery_dynamic_geometry_amcl_position_std_max = max(
+            0.0,
+            self.physical_recovery_dynamic_geometry_amcl_position_std_max,
+        )
+        self.physical_recovery_dynamic_geometry_amcl_yaw_std_max = max(
+            0.0,
+            self.physical_recovery_dynamic_geometry_amcl_yaw_std_max,
+        )
+        self.physical_recovery_dynamic_geometry_scan_match_ratio_min = min(
+            1.0,
+            max(
+                0.0,
+                self.physical_recovery_dynamic_geometry_scan_match_ratio_min,
+            ),
+        )
+        self.physical_recovery_dynamic_geometry_scan_mean_distance_max = max(
+            0.0,
+            self.physical_recovery_dynamic_geometry_scan_mean_distance_max,
+        )
         if not self.gt_fallback_refinement_base_frame:
             self.gt_fallback_refinement_base_frame = 'base_footprint'
-        if self.gt_fallback_refinement_trigger_bad_scans < 1:
-            self.gt_fallback_refinement_trigger_bad_scans = 1
+        # Never let one isolated dynamic scan move AMCL away from a trusted
+        # GT seed. Require at least three consecutive bad fresh scans even when an
+        # older launch/YAML file still supplies the legacy value 1.
+        if self.gt_fallback_refinement_trigger_bad_scans < 3:
+            self.gt_fallback_refinement_trigger_bad_scans = 3
         if self.gt_fallback_refinement_max_attempts < 1:
             self.gt_fallback_refinement_max_attempts = 1
         if self.gt_fallback_refinement_max_beams < 12:
@@ -850,6 +1008,13 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.gt_fallback_refinement_last_match_ratio: Optional[float] = None
         self.gt_fallback_refinement_last_mean_distance: Optional[float] = None
         self.gt_fallback_trigger_reason: Optional[str] = None
+
+        # PHYSICAL_RECOVERY_DYNAMIC_GEOMETRY_OVERRIDE_V1_3
+        self.logical_robot_id: Optional[str] = None
+        self.latest_physical_stability_state: str = 'UNKNOWN'
+        self.physical_recovery_dynamic_geometry_check_count = 0
+        self.physical_recovery_dynamic_geometry_override_used = False
+
         self.internal_initialpose_signature: Optional[Tuple[float, float, float]] = None
         self.internal_initialpose_ignore_until_sec: Optional[float] = None
 
@@ -873,8 +1038,17 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.navigation_scan_guard_bad_check_count = 0
         self.navigation_scan_guard_last_scan_time_sec: Optional[float] = None
         self.navigation_scan_guard_last_log_time_sec: Optional[float] = None
+        self.router_navigation_status: str = 'UNKNOWN'
+        self.router_escape_follow_path_active = False
         self.navigation_scan_guard_pause_start_time_sec: Optional[float] = None
         self.navigation_scan_guard_total_paused_sec = 0.0
+
+        # Stationary READY-state guard. Uses fresh scan/GT evidence while no goal
+        # is active so a post-goal map->odom failure is repaired before reuse.
+        self.stationary_ready_guard_suspect_start_wall: Optional[float] = None
+        self.stationary_ready_guard_bad_check_count = 0
+        self.stationary_ready_guard_last_evidence_time_sec: Optional[float] = None
+        self.stationary_ready_guard_last_log_wall: Optional[float] = None
 
         self.route_active = False
         self.follow_active = False
@@ -885,6 +1059,12 @@ class RobotLocalizationRecoverySupervisor(Node):
 
         # Active NavigateToPose tracking and recovery-resume state.
         self.navigation_active = False
+        # V6.12: NavigateToPose and FollowPath both count as active navigation
+        # for scan-health monitoring. FollowPath does not invent a resume goal;
+        # Fleet/router retries the same master-path suffix if safety aborts it.
+        self.navigate_to_pose_active_v6_12 = False
+        self.follow_path_active_v6_12 = False
+        self.follow_path_action_name_v6_12 = ''  # OMOKAI_LOCALIZATION_FOLLOW_PATH_ACTIVITY_V6_12_1
         self.navigation_active_since_sec: Optional[float] = None
         self.latest_navigation_status_receive_time_sec: Optional[float] = None
         self.latest_navigation_goal_id_hex: Optional[str] = None
@@ -1047,12 +1227,59 @@ class RobotLocalizationRecoverySupervisor(Node):
         	10,
         )
 
+        # PHYSICAL_RECOVERY_DYNAMIC_GEOMETRY_OVERRIDE_V1_3
+        namespace_key = self.get_namespace().strip('/')
+        logical_robot_map = {
+            'robot_1': 'robot_1',
+            'omokai_tb3_rgbd1': 'robot_2',
+            'omokai_tb3_rgbd2': 'robot_3',
+        }
+        self.logical_robot_id = logical_robot_map.get(namespace_key)
+        if self.logical_robot_id is None:
+            action_name = self.navigate_to_pose_action_name
+            if action_name.startswith('/robot_1/'):
+                self.logical_robot_id = 'robot_1'
+            elif action_name.startswith('/omokai_tb3_rgbd1/'):
+                self.logical_robot_id = 'robot_2'
+            elif action_name.startswith('/omokai_tb3_rgbd2/'):
+                self.logical_robot_id = 'robot_3'
+
+        self.physical_stability_state_sub = None
+        if self.logical_robot_id is not None:
+            self.physical_stability_state_sub = self.create_subscription(
+                String,
+                (
+                    f'/omokai/{self.logical_robot_id}/'
+                    'physical_stability/state'
+                ),
+                self.physical_stability_state_callback,
+                10,
+            )
+        else:
+            self.get_logger().warning(
+                'Physical-recovery dynamic-geometry override is unavailable '
+                'because the logical robot ID could not be inferred.'
+            )
 
         self.navigation_status_sub = self.create_subscription(
             GoalStatusArray,
             f"{self.navigate_to_pose_action_name.rstrip('/')}/_action/status",
             self.navigation_status_callback,
             action_status_qos,
+        )
+        nav_prefix_v6_12 = self.navigate_to_pose_action_name.rsplit('/', 1)[0]
+        self.follow_path_action_name_v6_12 = f"{nav_prefix_v6_12}/follow_path"
+        self.follow_path_status_sub_v6_12 = self.create_subscription(
+            GoalStatusArray,
+            f"{self.follow_path_action_name_v6_12.rstrip('/')}/_action/status",
+            self.follow_path_status_callback_v6_12,
+            action_status_qos,
+        )
+        self.router_navigation_status_sub = self.create_subscription(
+            String,
+            self.router_navigation_status_topic,
+            self.router_navigation_status_callback,
+            retained_output_qos,
         )
         self.navigation_plan_sub = self.create_subscription(
             Path, self.navigation_plan_topic, self.navigation_plan_callback, 10
@@ -1114,6 +1341,18 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.get_logger().info(f'Particle limits: position_spread <= {self.particle_position_spread_max:.3f} m, yaw_spread <= {self.particle_yaw_spread_max:.3f} rad')
         self.get_logger().info(f'AMCL limits: position_std <= {self.amcl_position_std_max:.3f} m, yaw_std <= {self.amcl_yaw_std_max:.3f} rad')
         self.get_logger().info(f'Coarse raw GT veto limits: position_error <= {self.gt_position_error_max:.3f} m, yaw_error <= {self.gt_yaw_error_max:.3f} rad ({math.degrees(self.gt_yaw_error_max):.1f} deg)')
+        self.get_logger().info(
+            'Physical-recovery dynamic-geometry override: '
+            f'enabled={self.physical_recovery_dynamic_geometry_override_enabled}, '
+            f'robot={self.logical_robot_id}, '
+            f'checks={self.physical_recovery_dynamic_geometry_checks_required}, '
+            f'GT/AMCL <= '
+            f'{self.physical_recovery_dynamic_geometry_gt_position_error_max:.3f} m / '
+            f'{self.physical_recovery_dynamic_geometry_gt_yaw_error_max:.3f} rad, '
+            f'scan guard >= '
+            f'{self.physical_recovery_dynamic_geometry_scan_match_ratio_min:.3f} and <= '
+            f'{self.physical_recovery_dynamic_geometry_scan_mean_distance_max:.3f} m.'
+        )
         self.get_logger().info(f'Spin retry policy: up to {self.max_spin_goal_attempts} attempts, retry delay={self.spin_retry_delay_sec:.2f} sim s')
         self.get_logger().info(
             'Global recovery policy: '
@@ -1161,9 +1400,20 @@ class RobotLocalizationRecoverySupervisor(Node):
             f'scan_mean_distance > {self.navigation_scan_guard_mean_distance_max:.3f} m, '
             f'grace={self.navigation_scan_guard_grace_sec:.2f} sim s, '
             f'min_bad_checks={self.navigation_scan_guard_bad_checks_required}, '
-            f'rotation_suppressed_above={self.navigation_scan_guard_max_angular_speed:.3f} rad/s. '
-            'Persistent severe deviation while NavigateToPose is active causes safe goal '
+            f'rotation_suppressed_above={self.navigation_scan_guard_max_angular_speed:.3f} rad/s, '
+            f'independent_robot_recovery={self.independent_robot_localization_recovery}. '
+            'With fresh healthy GT, scan-only mismatch is treated as dynamic geometry. '
+            'Persistent genuine deviation while NavigateToPose is active causes safe goal '
             'save/cancel -> no-spin GT alignment -> same goal resume.'
+        )
+        self.get_logger().info(
+            'Stationary post-goal alignment guard [STATIONARY_LOCALIZATION_GUARD_V1_1]: '
+            f'enabled={self.stationary_ready_guard_enabled}, '
+            f'grace={self.stationary_ready_guard_grace_sec:.2f} real s, '
+            f'min_bad_checks={self.stationary_ready_guard_bad_checks_required}, '
+            f'pre_goal_fail_closed={self.pre_goal_fail_closed_enabled}. '
+            'Fresh healthy GT suppresses scan-only dynamic-obstacle false alarms; '
+            'confirmed stationary divergence uses direct no-spin GT alignment.'
         )
         self.get_logger().info(
             'GT fallback policy: '
@@ -1284,6 +1534,144 @@ class RobotLocalizationRecoverySupervisor(Node):
     # AUTONOMOUS MISSION ACTIVITY
     # ==================================================
 
+
+    # PHYSICAL_RECOVERY_DYNAMIC_GEOMETRY_OVERRIDE_V1_3
+    def physical_stability_state_callback(self, msg: String):
+        self.latest_physical_stability_state = str(msg.data).strip().upper()
+
+    def evaluate_physical_recovery_dynamic_geometry_override(
+        self,
+    ) -> Tuple[bool, List[str]]:
+        """Allow post-repose GT recovery to survive nearby movable geometry.
+
+        This path is intentionally narrow. It is available only while the
+        physical supervisor reports RELOCALIZING and only for the direct
+        no-spin GT service used by physical recovery. Fresh GT/AMCL agreement,
+        low covariance, physical stop, and a non-catastrophic scan score are
+        all still required.
+        """
+        failures: List[str] = []
+
+        if not self.physical_recovery_dynamic_geometry_override_enabled:
+            failures.append('dynamic-geometry override disabled')
+            return False, failures
+
+        if self.latest_physical_stability_state != 'RELOCALIZING':
+            failures.append(
+                'physical supervisor is not in RELOCALIZING '
+                f'({self.latest_physical_stability_state})'
+            )
+
+        if self.recovery_mode != self.MODE_GT_FALLBACK:
+            failures.append(f'recovery mode is {self.recovery_mode}')
+
+        if (
+            self.global_recovery_trigger_source
+            != 'SERVICE_DIRECT_NO_SPIN_GT_ALIGNMENT'
+        ):
+            failures.append(
+                'trigger source is not direct no-spin GT alignment '
+                f'({self.global_recovery_trigger_source})'
+            )
+
+        stopped, stop_reason = self.evaluate_robot_stopped()
+        if not stopped:
+            failures.append(stop_reason)
+
+        if (
+            self.latest_ground_truth_pose is None
+            or self.latest_ground_truth_receive_time_sec is None
+            or not self.is_recent(self.latest_ground_truth_receive_time_sec)
+        ):
+            failures.append('fresh Gazebo ground truth unavailable')
+
+        if (
+            self.latest_amcl_pose is None
+            or self.latest_amcl_receive_time_sec is None
+            or not self.is_recent(self.latest_amcl_receive_time_sec)
+        ):
+            failures.append('fresh AMCL pose unavailable')
+
+        if self.latest_gt_position_error is None:
+            failures.append('GT/AMCL position disagreement unavailable')
+        elif (
+            self.latest_gt_position_error
+            > self.physical_recovery_dynamic_geometry_gt_position_error_max
+        ):
+            failures.append(
+                'GT/AMCL position disagreement too large: '
+                f'{self.latest_gt_position_error:.4f} > '
+                f'{self.physical_recovery_dynamic_geometry_gt_position_error_max:.4f} m'
+            )
+
+        if self.latest_gt_yaw_error is None:
+            failures.append('GT/AMCL yaw disagreement unavailable')
+        elif (
+            self.latest_gt_yaw_error
+            > self.physical_recovery_dynamic_geometry_gt_yaw_error_max
+        ):
+            failures.append(
+                'GT/AMCL yaw disagreement too large: '
+                f'{self.latest_gt_yaw_error:.4f} > '
+                f'{self.physical_recovery_dynamic_geometry_gt_yaw_error_max:.4f} rad'
+            )
+
+        if self.latest_amcl_position_std is None:
+            failures.append('AMCL position std unavailable')
+        elif (
+            self.latest_amcl_position_std
+            > self.physical_recovery_dynamic_geometry_amcl_position_std_max
+        ):
+            failures.append(
+                'AMCL position std too large: '
+                f'{self.latest_amcl_position_std:.4f} > '
+                f'{self.physical_recovery_dynamic_geometry_amcl_position_std_max:.4f} m'
+            )
+
+        if self.latest_amcl_yaw_std is None:
+            failures.append('AMCL yaw std unavailable')
+        elif (
+            self.latest_amcl_yaw_std
+            > self.physical_recovery_dynamic_geometry_amcl_yaw_std_max
+        ):
+            failures.append(
+                'AMCL yaw std too large: '
+                f'{self.latest_amcl_yaw_std:.4f} > '
+                f'{self.physical_recovery_dynamic_geometry_amcl_yaw_std_max:.4f} rad'
+            )
+
+        if (
+            self.latest_scan_receive_time_sec is None
+            or not self.is_recent(self.latest_scan_receive_time_sec)
+        ):
+            failures.append('fresh scored LaserScan unavailable')
+        else:
+            if self.latest_scan_match_ratio is None:
+                failures.append('scan-map match ratio unavailable')
+            elif (
+                self.latest_scan_match_ratio
+                < self.physical_recovery_dynamic_geometry_scan_match_ratio_min
+            ):
+                failures.append(
+                    'scan mismatch is too severe for dynamic-geometry override: '
+                    f'match={self.latest_scan_match_ratio:.4f} < '
+                    f'{self.physical_recovery_dynamic_geometry_scan_match_ratio_min:.4f}'
+                )
+
+            if self.latest_scan_mean_obstacle_distance is None:
+                failures.append('scan-map mean distance unavailable')
+            elif (
+                self.latest_scan_mean_obstacle_distance
+                > self.physical_recovery_dynamic_geometry_scan_mean_distance_max
+            ):
+                failures.append(
+                    'scan mismatch is too severe for dynamic-geometry override: '
+                    f'mean={self.latest_scan_mean_obstacle_distance:.4f} > '
+                    f'{self.physical_recovery_dynamic_geometry_scan_mean_distance_max:.4f} m'
+                )
+
+        return len(failures) == 0, failures
+
     def route_active_callback(self, msg: Bool):
         new_value = bool(msg.data)
         if new_value != self.route_active:
@@ -1377,6 +1765,31 @@ class RobotLocalizationRecoverySupervisor(Node):
         except Exception:
             return 'unknown'
 
+    def router_navigation_status_callback(self, msg: String):
+        status_text = str(msg.data).strip()
+        status_token = status_text.split('|', 1)[0].strip().upper()
+        was_active = self.router_escape_follow_path_active
+        self.router_navigation_status = status_token or 'UNKNOWN'
+        self.router_escape_follow_path_active = (
+            self.router_navigation_status
+            == self.router_escape_follow_path_status
+        )
+
+        if self.router_escape_follow_path_active and not was_active:
+            self.reset_navigation_scan_guard_state()
+            self.get_logger().warn(
+                'LOCALIZATION SCAN GUARD NOW WATCHING ESCAPE FOLLOWPATH | '
+                f'status={self.router_navigation_status} | '
+                'brief turning mismatch receives the normal grace window; only '
+                'persistent severe mismatch can trigger GT fallback.'
+            )
+        elif was_active and not self.router_escape_follow_path_active:
+            self.reset_navigation_scan_guard_state()
+            self.get_logger().info(
+                'Localization scan guard left escape FollowPath mode | '
+                f'router_status={self.router_navigation_status}'
+            )
+
     def navigation_status_callback(self, msg: GoalStatusArray):
         now = self.now_sec()
         active_statuses = {
@@ -1396,10 +1809,13 @@ class RobotLocalizationRecoverySupervisor(Node):
 
         was_active = self.navigation_active
         previous_active_goal_id_hex = self.latest_navigation_goal_id_hex
-        self.navigation_active = len(active_entries) > 0
+        self.navigate_to_pose_active_v6_12 = len(active_entries) > 0
+        self.navigation_active = bool(
+            self.navigate_to_pose_active_v6_12 or self.follow_path_active_v6_12
+        )
         self.latest_navigation_status_receive_time_sec = now
 
-        if self.navigation_active:
+        if self.navigate_to_pose_active_v6_12:
             current_goal_id_hex = self.goal_id_to_hex(
                 active_entries[-1].goal_info.goal_id
             )
@@ -1407,6 +1823,30 @@ class RobotLocalizationRecoverySupervisor(Node):
             self.last_navigation_goal_id_hex = current_goal_id_hex
 
             if not was_active:
+                if (
+                    self.pre_goal_fail_closed_enabled
+                    and self.state == self.STATE_READY
+                    and self.localization_ready
+                    and self.pre_goal_alignment_is_fail_closed_severe()
+                ):
+                    reason = (
+                        'A new NavigateToPose goal became active while the latest fresh '
+                        'stationary scan/GT evidence was already severely misaligned. '
+                        'Fail-closed policy is canceling the backend before motion and '
+                        'running direct no-spin GT alignment.'
+                    )
+                    self.get_logger().error('==========================================')
+                    self.get_logger().error('PRE-GOAL LOCALIZATION FAIL-CLOSED')
+                    self.get_logger().error(reason)
+                    self.get_logger().error('==========================================')
+                    self.reset_stationary_ready_guard_state()
+                    self.begin_navigation_preemption_for_recovery(
+                        trigger_source='PRE_GOAL_STATIONARY_ALIGNMENT_GUARD',
+                        trigger_reason=reason,
+                        post_cancel_action=self.PENDING_ACTION_GT_FALLBACK,
+                    )
+                    return
+
                 # A newer mission goal has priority over an older abort that was
                 # still being classified.
                 if self.abort_health_check_pending:
@@ -1428,6 +1868,12 @@ class RobotLocalizationRecoverySupervisor(Node):
             self.latest_navigation_goal_id_hex = None
             if was_active:
                 self.get_logger().info('NavigateToPose is no longer active.')
+
+        # V6.12 shared FollowPath is not a NavigateToPose recovery backend.
+        # Do not let a historical NavigateToPose ABORTED entry be reclassified
+        # while the Fleet FollowPath action is the active navigation owner.
+        if self.follow_path_active_v6_12:
+            aborted_entries = []
 
         # Detect a NEW ABORTED terminal status only for the goal that was most
         # recently active. GoalStatusArray may retain historical terminal entries,
@@ -1453,6 +1899,40 @@ class RobotLocalizationRecoverySupervisor(Node):
             self.handled_aborted_goal_ids.append(goal_id_hex)
             self.handle_navigation_aborted(goal_id_hex)
             break
+
+    def follow_path_status_callback_v6_12(self, msg: GoalStatusArray):
+        """Count Nav2 FollowPath as active motion for localization health guards.
+
+        This callback intentionally does not create/synthesize a NavigateToPose
+        resume goal. During a localization hold the recovery_cmd_vel gate remains
+        the physical stop owner; if FollowPath aborts, the V6.12 Fleet coordinator
+        redispatches the remaining suffix of the same frozen master path.
+        """
+        now = self.now_sec()
+        active_statuses = {
+            GoalStatus.STATUS_ACCEPTED,
+            GoalStatus.STATUS_EXECUTING,
+            GoalStatus.STATUS_CANCELING,
+        }
+        active = any(int(status.status) in active_statuses for status in msg.status_list)
+        was_combined = bool(self.navigation_active)
+        was_follow = bool(self.follow_path_active_v6_12)
+        self.follow_path_active_v6_12 = bool(active)
+        self.navigation_active = bool(
+            self.navigate_to_pose_active_v6_12 or self.follow_path_active_v6_12
+        )
+        self.latest_navigation_status_receive_time_sec = now
+        if self.follow_path_active_v6_12 and not was_follow:
+            if not was_combined:
+                self.navigation_active_since_sec = now
+            self.get_logger().info(
+                'Active FollowPath goal detected for Fleet shared-path localization monitoring.'
+            )
+        elif was_follow and not self.follow_path_active_v6_12:
+            self.get_logger().info(
+                'FollowPath is no longer active for Fleet shared-path localization monitoring.'
+            )
+
 
     def clear_abort_health_check_state(
         self,
@@ -2588,7 +3068,12 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.navigation_scan_guard_total_paused_sec = 0.0
 
     def navigation_alignment_is_severe_now(self) -> bool:
-        """Return True only for fresh severe scan or GT localization evidence."""
+        """Return True only for genuine localization evidence.
+
+        In simulation, fresh Gazebo GT is the independent arbiter. A severe scan
+        mismatch with healthy GT is dynamic geometry (another robot, toppled robot,
+        actor, or moved object), not proof that this robot's map->odom is wrong.
+        """
         scan_score_fresh = (
             self.latest_scan_receive_time_sec is not None
             and self.is_recent(self.latest_scan_receive_time_sec)
@@ -2618,9 +3103,168 @@ class RobotLocalizationRecoverySupervisor(Node):
                 > self.auto_health_gt_yaw_error_max
             )
         )
-        return severe_scan or severe_gt
+
+        if gt_error_fresh:
+            return severe_gt
+
+        # Without fresh GT, retain the legacy scan-only fallback.
+        return severe_scan
+
+    def reset_stationary_ready_guard_state(self) -> None:
+        self.stationary_ready_guard_suspect_start_wall = None
+        self.stationary_ready_guard_bad_check_count = 0
+        self.stationary_ready_guard_last_log_wall = None
+
+    def stationary_ready_alignment_evidence(self):
+        """Return fresh severe stationary evidence with GT as primary arbiter."""
+        scan_fresh = bool(
+            self.latest_scan_receive_time_sec is not None
+            and self.is_recent(self.latest_scan_receive_time_sec)
+            and self.latest_scan_match_ratio is not None
+            and self.latest_scan_mean_obstacle_distance is not None
+        )
+        gt_fresh = bool(
+            self.latest_ground_truth_receive_time_sec is not None
+            and self.is_recent(self.latest_ground_truth_receive_time_sec)
+            and self.latest_gt_position_error is not None
+            and self.latest_gt_yaw_error is not None
+        )
+
+        severe_scan = bool(
+            scan_fresh
+            and self.latest_scan_match_ratio < self.navigation_scan_guard_match_ratio_min
+            and self.latest_scan_mean_obstacle_distance
+            > self.navigation_scan_guard_mean_distance_max
+        )
+        severe_gt = bool(
+            gt_fresh
+            and (
+                self.latest_gt_position_error > self.auto_health_gt_position_error_max
+                or self.latest_gt_yaw_error > self.auto_health_gt_yaw_error_max
+            )
+        )
+
+        # Fresh GT is authoritative in simulation. Bad scan geometry with healthy GT
+        # is another robot / actor / moved object, not localization failure.
+        severe_bad = severe_gt if gt_fresh else severe_scan
+        evidence_time = max(
+            self.latest_scan_receive_time_sec if scan_fresh else -1.0,
+            self.latest_ground_truth_receive_time_sec if gt_fresh else -1.0,
+        )
+        evidence = (
+            f'severe_scan={severe_scan}, severe_gt={severe_gt}, '
+            f'scan_match={self.latest_scan_match_ratio}, '
+            f'scan_mean={self.latest_scan_mean_obstacle_distance}, '
+            f'gt_pos={self.latest_gt_position_error}, '
+            f'gt_yaw={self.latest_gt_yaw_error}'
+        )
+        return severe_bad, severe_scan, severe_gt, evidence_time, evidence
+
+    def evaluate_stationary_ready_guard_and_maybe_trigger_alignment_recovery(self):
+        if not self.stationary_ready_guard_enabled:
+            self.reset_stationary_ready_guard_state()
+            return
+        if self.state != self.STATE_READY or not self.localization_ready:
+            self.reset_stationary_ready_guard_state()
+            return
+        if self.navigation_active or self.recovery_is_active():
+            self.reset_stationary_ready_guard_state()
+            return
+        if self.abort_health_check_pending:
+            return
+
+        stopped, _ = self.evaluate_robot_stopped()
+        if not stopped:
+            self.reset_stationary_ready_guard_state()
+            return
+
+        severe_bad, severe_scan, severe_gt, evidence_time, evidence = (
+            self.stationary_ready_alignment_evidence()
+        )
+        if evidence_time < 0.0:
+            return
+        if (
+            self.stationary_ready_guard_last_evidence_time_sec is not None
+            and evidence_time <= self.stationary_ready_guard_last_evidence_time_sec
+        ):
+            return
+        self.stationary_ready_guard_last_evidence_time_sec = evidence_time
+
+        wall_now = time.monotonic()
+        if not severe_bad:
+            if self.stationary_ready_guard_suspect_start_wall is not None:
+                self.get_logger().info(
+                    'STATIONARY LOCALIZATION GUARD | RECOVERED NATURALLY | '
+                    f'{evidence}'
+                )
+            self.reset_stationary_ready_guard_state()
+            return
+
+        if self.stationary_ready_guard_suspect_start_wall is None:
+            self.stationary_ready_guard_suspect_start_wall = wall_now
+            self.stationary_ready_guard_bad_check_count = 0
+            self.get_logger().warn(
+                'STATIONARY LOCALIZATION GUARD | POST-GOAL MISMATCH SUSPECTED | '
+                f'grace={self.stationary_ready_guard_grace_sec:.2f} real s | '
+                f'{evidence}'
+            )
+
+        self.stationary_ready_guard_bad_check_count += 1
+        elapsed = max(
+            0.0,
+            wall_now - self.stationary_ready_guard_suspect_start_wall,
+        )
+        if (
+            self.stationary_ready_guard_last_log_wall is None
+            or wall_now - self.stationary_ready_guard_last_log_wall
+            >= self.stationary_ready_guard_log_interval_sec
+        ):
+            self.get_logger().warn(
+                'STATIONARY LOCALIZATION GUARD | VERIFYING | '
+                f'bad={self.stationary_ready_guard_bad_check_count}/'
+                f'{self.stationary_ready_guard_bad_checks_required} | '
+                f'elapsed={elapsed:.2f}/'
+                f'{self.stationary_ready_guard_grace_sec:.2f} real s | '
+                f'{evidence}'
+            )
+            self.stationary_ready_guard_last_log_wall = wall_now
+
+        if (
+            elapsed < self.stationary_ready_guard_grace_sec
+            or self.stationary_ready_guard_bad_check_count
+            < self.stationary_ready_guard_bad_checks_required
+        ):
+            return
+
+        reason = (
+            'Robot remained physically stationary but localization stayed severely '
+            f'misaligned for {elapsed:.2f} real seconds across '
+            f'{self.stationary_ready_guard_bad_check_count} fresh checks. '
+            f'{evidence}. The motion gate is being closed before any new goal, and '
+            'direct no-spin Gazebo GT alignment will repair map->odom.'
+        )
+        self.get_logger().error('==========================================')
+        self.get_logger().error('STATIONARY POST-GOAL LOCALIZATION FAILURE CONFIRMED')
+        self.get_logger().error(reason)
+        self.get_logger().error('==========================================')
+        self.reset_stationary_ready_guard_state()
+        self.global_recovery_trigger_source = 'STATIONARY_POST_GOAL_GUARD'
+        self.global_recovery_trigger_reason = reason
+        self.start_gt_fallback(reason)
+
+    def pre_goal_alignment_is_fail_closed_severe(self) -> bool:
+        severe_bad, severe_scan, severe_gt, _, _ = (
+            self.stationary_ready_alignment_evidence()
+        )
+        # Fail closed immediately only when GT itself is severe, or when GT is
+        # unavailable and scan geometry is severe. Healthy GT suppresses scan-only
+        # dynamic-obstacle false alarms.
+        return bool(severe_bad and (severe_gt or severe_scan))
 
     def publish_group_recovery_trigger(self, reason: str) -> None:
+        if self.independent_robot_localization_recovery:
+            return
+
         message = String()
         message.data = (
             f'{self.get_namespace()}|{time.monotonic():.6f}|{reason}'
@@ -2628,7 +3272,9 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.group_recovery_trigger_pub.publish(message)
 
     def group_recovery_trigger_callback(self, message: String) -> None:
-        """Join a synchronized recovery only when this active robot is also bad."""
+        """Join group recovery only when explicitly enabled."""
+        if self.independent_robot_localization_recovery:
+            return
         if not self.navigation_scan_guard_enabled:
             return
         if self.recovery_is_active():
@@ -2670,7 +3316,11 @@ class RobotLocalizationRecoverySupervisor(Node):
         if self.recovery_is_active():
             return
 
-        if not self.navigation_active:
+        navigation_motion_active = (
+            self.navigation_active
+            or self.router_escape_follow_path_active
+        )
+        if not navigation_motion_active:
             self.reset_navigation_scan_guard_state()
             return
 
@@ -2746,7 +3396,26 @@ class RobotLocalizationRecoverySupervisor(Node):
             )
         )
 
-        severe_bad = severe_scan or severe_gt
+        # RECOVERY_AWARE_SCAN_ISOLATION_V1
+        # Fresh healthy GT proves this robot's localization is still correct. A bad
+        # scan in that case is dynamic geometry and must not reseed map->odom.
+        scan_only_dynamic_geometry = bool(
+            severe_scan
+            and gt_error_fresh
+            and not severe_gt
+        )
+
+        if scan_only_dynamic_geometry:
+            if self.navigation_scan_guard_suspect_start_time_sec is not None:
+                self.get_logger().info(
+                    'NAVIGATION ALIGNMENT GUARD | DYNAMIC SCAN GEOMETRY | '
+                    'fresh GT remains healthy; clearing scan-only suspicion without '
+                    'changing AMCL.'
+                )
+            self.reset_navigation_scan_guard_state()
+            return
+
+        severe_bad = severe_gt or (severe_scan and not gt_error_fresh)
 
         if not severe_bad:
             if self.navigation_scan_guard_suspect_start_time_sec is not None:
@@ -2820,16 +3489,79 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.get_logger().error(reason)
         self.get_logger().error('==========================================')
 
-        # Tell every other active robot with the same fresh severe evidence to
-        # cancel and enter GT fallback now, rather than waiting for separate
-        # per-robot scheduling to serialize the recovery.
+        # Independent mode (default) does not publish a cross-robot trigger.
+        # The method is retained only for an explicitly enabled synchronized mode.
         self.publish_group_recovery_trigger(reason)
         self.reset_navigation_scan_guard_state()
-        self.begin_navigation_preemption_for_recovery(
-            trigger_source='NAVIGATION_ALIGNMENT_GUARD_ALL_ROBOTS',
-            trigger_reason=reason,
-            post_cancel_action=self.PENDING_ACTION_GT_FALLBACK,
-        )
+        if self.router_escape_follow_path_active and not self.navigation_active:
+            self.global_recovery_trigger_source = (
+                'NAVIGATION_SCAN_ALIGNMENT_GUARD_ESCAPE_FOLLOW_PATH'
+            )
+            self.global_recovery_trigger_reason = reason
+            self.get_logger().error(
+                'ESCAPE FOLLOWPATH PERSISTENT MISALIGNMENT ACCEPTED | '
+                'router will cancel direct FollowPath; starting independent GT fallback'
+            )
+            self.start_gt_fallback(reason)
+
+        elif (
+            self.follow_path_active_v6_12
+            and not self.navigate_to_pose_active_v6_12
+        ):
+            # ==============================================================
+            # OMOKAI_STAGE2K_P1_2R_FLEET_FOLLOWPATH_LOCALIZATION_RECOVERY
+            # ==============================================================
+            #
+            # A Fleet formation follower owns a Nav2 FollowPath action, NOT a
+            # NavigateToPose action.
+            #
+            # Do not enter the NavigateToPose save/cancel/resume pipeline:
+            #
+            #   - there may be no /goal_pose endpoint to capture;
+            #   - the NavigateToPose cancel service owns a different action;
+            #   - goals_canceling=0 is therefore expected, not a recovery
+            #     failure.
+            #
+            # Localization recovery itself remains fully authoritative:
+            #
+            #   localization_ready=false
+            #       -> recovery_cmd_vel_gate physically stops this robot
+            #       -> GT/AMCL + fresh LaserScan alignment runs unchanged
+            #       -> localization_ready=true releases physical motion
+            #
+            # The existing Fleet/Formation layer retains FollowPath ownership.
+            # If FollowPath terminates during the localization hold, its
+            # existing coordinator retry/redispatch logic remains responsible
+            # for the shared master-path suffix.
+            self.global_recovery_trigger_source = (
+                'NAVIGATION_SCAN_ALIGNMENT_GUARD_FLEET_FOLLOW_PATH'
+            )
+            self.global_recovery_trigger_reason = reason
+
+            # Explicitly discard NavigateToPose resume state. This recovery
+            # cycle does not own, synthesize or resume a NavigateToPose goal.
+            self.clear_saved_navigation_resume_state()
+            self.saved_navigation_was_active = False
+
+            self.get_logger().error(
+                'OMOKAI STAGE2K P1.2R FLEET FOLLOWPATH LOCALIZATION '
+                'RECOVERY | '
+                f'robot={self.logical_robot_id} | '
+                'FollowPath=ACTIVE | NavigateToPose=INACTIVE | '
+                'NavigateToPose goal capture=CANCELLED_BY_DESIGN | '
+                'NavigateToPose cancellation=CANCELLED_BY_DESIGN | '
+                'physical_stop=RECOVERY_CMD_VEL_GATE | '
+                'localization=INDEPENDENT_GT_ALIGNMENT'
+            )
+
+            self.start_gt_fallback(reason)
+
+        else:
+            self.begin_navigation_preemption_for_recovery(
+                trigger_source='NAVIGATION_SCAN_ALIGNMENT_GUARD',
+                trigger_reason=reason,
+                post_cancel_action=self.PENDING_ACTION_GT_FALLBACK,
+            )
 
     def evaluate_runtime_health_evidence(
         self,
@@ -3397,6 +4129,8 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.gt_fallback_refinement_last_attempt_time_sec = None
         self.gt_fallback_refinement_last_match_ratio = None
         self.gt_fallback_refinement_last_mean_distance = None
+        self.physical_recovery_dynamic_geometry_check_count = 0
+        self.physical_recovery_dynamic_geometry_override_used = False
         self.latest_refinement_scan_points_base = []
         self.latest_refinement_scan_receive_time_sec = None
         self.reset_navigation_scan_guard_state()
@@ -3561,6 +4295,7 @@ class RobotLocalizationRecoverySupervisor(Node):
             self.gt_fallback_alignment_start_time_sec = self.now_sec()
 
         self.gt_fallback_alignment_check_count = 0
+        self.gt_fallback_alignment_bad_scan_count = 0
         self.gt_fallback_last_alignment_scan_time_sec = None
         self.reset_scan_validation_data()
         self.publish_state(self.STATE_VERIFYING_GT_ALIGNMENT)
@@ -4360,10 +5095,18 @@ class RobotLocalizationRecoverySupervisor(Node):
             self.STATE_FAILED,
         )
 
+        stationary_ready_monitoring = bool(
+            self.stationary_ready_guard_enabled
+            and self.state == self.STATE_READY
+            and self.localization_ready
+        )
+
         return bool(
             recovery_active
             or self.navigation_active
+            or stationary_ready_monitoring
             or self.navigation_scan_guard_suspect_start_time_sec is not None
+            or self.stationary_ready_guard_suspect_start_wall is not None
             or self.abort_health_check_pending
         )
 
@@ -4974,6 +5717,8 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.spin_retry_start_time_sec = None
         self.reset_auto_health_suspect_state()
         self.reset_navigation_scan_guard_state()
+        self.reset_stationary_ready_guard_state()
+        self.stationary_ready_guard_last_evidence_time_sec = None
         if self.abort_health_check_pending:
             self.clear_abort_health_check_state(
                 clear_saved_navigation_state=False
@@ -4987,11 +5732,20 @@ class RobotLocalizationRecoverySupervisor(Node):
         self.get_logger().info('==========================================')
         self.get_logger().info('LOCALIZATION ACCEPTED')
         if self.recovery_mode == self.MODE_GT_FALLBACK:
-            self.get_logger().info(
-                'Acceptance was made after trusted GT pose injection, physical-stop '
-                'confirmation, and fresh LaserScan-to-map alignment validation; no '
-                'recovery spin was performed.'
-            )
+            if self.physical_recovery_dynamic_geometry_override_used:
+                self.get_logger().info(
+                    'Acceptance was made after trusted GT pose injection, physical-stop '
+                    'confirmation, strict fresh GT/AMCL agreement, low AMCL covariance, '
+                    'and a bounded non-catastrophic scan check. A nearby movable object '
+                    'was classified as dynamic geometry; no recovery spin or scan-driven '
+                    'pose shift was used.'
+                )
+            else:
+                self.get_logger().info(
+                    'Acceptance was made after trusted GT pose injection, physical-stop '
+                    'confirmation, and fresh LaserScan-to-map alignment validation; no '
+                    'recovery spin was performed.'
+                )
         else:
             self.get_logger().info(
                 'Acceptance was made only after physical stop and fresh stationary scan validation.'
@@ -5003,11 +5757,18 @@ class RobotLocalizationRecoverySupervisor(Node):
                 f'{self.global_recovery_attempt_count}/{self.max_global_recovery_attempts}'
             )
         elif self.recovery_mode == self.MODE_GT_FALLBACK:
-            self.get_logger().info(
-                'Simulation-only Gazebo GT fallback accepted without a recovery spin. '
-                'The trusted GT-derived /initialpose was applied and fresh LaserScan '
-                'alignment with /map was proven before navigation resume.'
-            )
+            if self.physical_recovery_dynamic_geometry_override_used:
+                self.get_logger().info(
+                    'Simulation-only Gazebo GT fallback accepted for physical recovery '
+                    'using strict GT/AMCL agreement while tolerating bounded movable '
+                    'geometry in LaserScan.'
+                )
+            else:
+                self.get_logger().info(
+                    'Simulation-only Gazebo GT fallback accepted without a recovery spin. '
+                    'The trusted GT-derived /initialpose was applied and fresh LaserScan '
+                    'alignment with /map was proven before navigation resume.'
+                )
             self.get_logger().info(
                 'Accepted GT fallback T_map_world: '
                 f'x={self.map_from_world_x:.4f} m, '
@@ -5190,6 +5951,10 @@ class RobotLocalizationRecoverySupervisor(Node):
                 return
 
             if self.state == self.STATE_READY:
+                self.evaluate_stationary_ready_guard_and_maybe_trigger_alignment_recovery()
+                if self.state != self.STATE_READY:
+                    return
+
                 self.evaluate_abort_health_check_and_maybe_recover()
                 if self.state != self.STATE_READY:
                     return
@@ -5343,6 +6108,48 @@ class RobotLocalizationRecoverySupervisor(Node):
                 self.gt_fallback_last_alignment_scan_time_sec = (
                     self.latest_scan_receive_time_sec
                 )
+                dynamic_geometry_ok, dynamic_geometry_failures = (
+                    self.evaluate_physical_recovery_dynamic_geometry_override()
+                )
+
+                if dynamic_geometry_ok:
+                    self.physical_recovery_dynamic_geometry_check_count += 1
+                    self.get_logger().warning(
+                        'PHYSICAL RECOVERY DYNAMIC GEOMETRY | '
+                        'GT/AMCL AGREEMENT HEALTHY | '
+                        f'stable='
+                        f'{self.physical_recovery_dynamic_geometry_check_count}/'
+                        f'{self.physical_recovery_dynamic_geometry_checks_required} | '
+                        f'gt_pos={self.latest_gt_position_error:.4f} m | '
+                        f'gt_yaw={self.latest_gt_yaw_error:.4f} rad | '
+                        f'scan_match={self.latest_scan_match_ratio:.4f} | '
+                        f'scan_mean='
+                        f'{self.latest_scan_mean_obstacle_distance:.4f} m'
+                    )
+
+                    if (
+                        self.physical_recovery_dynamic_geometry_check_count
+                        >= self.physical_recovery_dynamic_geometry_checks_required
+                    ):
+                        self.physical_recovery_dynamic_geometry_override_used = True
+                        self.get_logger().warning(
+                            'PHYSICAL RECOVERY DYNAMIC GEOMETRY OVERRIDE ACCEPTED | '
+                            'The robot is grounded and stationary, fresh Gazebo GT '
+                            'and AMCL agree within strict limits, and the remaining '
+                            'moderate scan mismatch is classified as movable geometry '
+                            'rather than a map-pose error. Local scan refinement is '
+                            'suppressed so it cannot drag AMCL away from trusted GT.'
+                        )
+                        self.complete_success()
+                        return
+                else:
+                    if self.physical_recovery_dynamic_geometry_check_count > 0:
+                        self.get_logger().warning(
+                            'PHYSICAL RECOVERY DYNAMIC GEOMETRY sequence reset | '
+                            f'failures=[{" ; ".join(dynamic_geometry_failures)}]'
+                        )
+                    self.physical_recovery_dynamic_geometry_check_count = 0
+
                 aligned, last_failures = self.evaluate_gt_fallback_alignment()
 
                 if aligned:
@@ -5358,15 +6165,36 @@ class RobotLocalizationRecoverySupervisor(Node):
                     )
                 else:
                     self.gt_fallback_alignment_check_count = 0
-                    self.gt_fallback_alignment_bad_scan_count += 1
+
+                    scan_geometry_bad = bool(
+                        self.latest_scan_match_ratio is not None
+                        and self.latest_scan_mean_obstacle_distance is not None
+                        and (
+                            self.latest_scan_match_ratio
+                            < self.gt_fallback_scan_match_ratio_min
+                            or self.latest_scan_mean_obstacle_distance
+                            > self.gt_fallback_scan_mean_obstacle_distance_max
+                        )
+                    )
+
+                    if scan_geometry_bad:
+                        self.gt_fallback_alignment_bad_scan_count += 1
+                    else:
+                        # Stop/GT freshness failures are not evidence for changing
+                        # x/y/yaw and therefore break the consecutive scan sequence.
+                        self.gt_fallback_alignment_bad_scan_count = 0
+
                     self.get_logger().warn(
                         'GT FALLBACK LASER ALIGNMENT | NOT ALIGNED | '
-                        f'bad_scan={self.gt_fallback_alignment_bad_scan_count} | '
+                        f'consecutive_bad_fresh_scans='
+                        f'{self.gt_fallback_alignment_bad_scan_count}/'
+                        f'{self.gt_fallback_refinement_trigger_bad_scans} | '
                         f'failures=[{" ; ".join(last_failures)}]'
                     )
 
                     if (
-                        self.gt_fallback_local_refinement_enabled
+                        scan_geometry_bad
+                        and self.gt_fallback_local_refinement_enabled
                         and self.gt_fallback_alignment_bad_scan_count
                         >= self.gt_fallback_refinement_trigger_bad_scans
                         and self.gt_fallback_refinement_attempt_count
@@ -5411,17 +6239,26 @@ class RobotLocalizationRecoverySupervisor(Node):
 
             if (
                 have_new_scan
-                and self.gt_fallback_alignment_check_count
-                < self.gt_fallback_alignment_checks_required
+                # ALIGNMENT_PROGRESS_GUARD_V1:
+                # Never republish /initialpose after an aligned sequence has begun.
+                # Republishing resets AMCL settling and the consecutive 1/N...N/N
+                # verification sequence even though the scan is already healthy.
+                and self.gt_fallback_alignment_check_count == 0
+                # A republish is allowed only for persistent fresh scan-map failure,
+                # not merely because the short republish timer elapsed.
+                and self.gt_fallback_alignment_bad_scan_count
+                >= self.gt_fallback_refinement_trigger_bad_scans
                 and republish_due
                 and alignment_elapsed < self.gt_fallback_alignment_timeout_sec
                 and not refinement_available
             ):
                 if self.gt_fallback_current_seed_pose is not None:
                     self.get_logger().warn(
-                        'GT local refinement attempts are exhausted/unavailable. '
-                        'Republishing the current best GT/refined pose while the robot '
-                        'remains stopped, then requiring a new scan for verification.'
+                        'GT local refinement attempts are exhausted/unavailable and '
+                        'persistent bad fresh scans remain with no aligned-sequence '
+                        'progress. Republishing the current best GT/refined pose while '
+                        'the robot remains stopped, then requiring a new scan for '
+                        'verification.'
                     )
                     self.publish_gt_fallback_initialpose(
                         preserve_alignment_window=True

@@ -22,4 +22,16 @@
     </description>
   </class>
 
+
+  <class
+    name="omokai_rviz_plugins/FleetManagerPanel"
+    type="omokai_rviz_plugins::FleetManagerPanel"
+    base_class_type="rviz_common::Panel">
+
+    <description>
+      Omokai Fleet Manager panel with Fleet type selection, Start/Pause/Resume/Stop,
+      and generic live Fleet status.
+    </description>
+  </class>
+
 </library>

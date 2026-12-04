@@ -117,6 +117,43 @@ RobotSelectorPanel::RobotSelectorPanel(QWidget * parent)
 
   main_layout->addWidget(route_title);
 
+  // RVIZ_ROUTE_MODE_SELECTOR_V1
+  auto * route_mode_title = new QLabel(
+    "Route Mode");
+
+  main_layout->addWidget(
+    route_mode_title);
+
+  route_mode_combo_ = new QComboBox;
+
+  route_mode_combo_->addItem("Random");
+  route_mode_combo_->addItem("Sequential");
+  route_mode_combo_->addItem("Loop");
+
+  route_mode_apply_button_ = new QPushButton(
+    "Apply Route Mode");
+
+  auto * route_mode_layout =
+    new QHBoxLayout;
+
+  route_mode_layout->addWidget(
+    route_mode_combo_);
+
+  route_mode_layout->addWidget(
+    route_mode_apply_button_);
+
+  main_layout->addLayout(
+    route_mode_layout);
+
+  // ROUTE_MODE_PENDING_SELECTION_FIX_V1
+  // Do not overwrite the user's pending dropdown selection with
+  // every retained /omokai/routes/panel_status update.
+  route_mode_active_label_ = new QLabel(
+    "Active mode: not confirmed; press Apply Route Mode");
+
+  main_layout->addWidget(
+    route_mode_active_label_);
+
   auto * route_target_title = new QLabel(
     "Route Control Target");
 
@@ -193,7 +230,9 @@ RobotSelectorPanel::RobotSelectorPanel(QWidget * parent)
     route_response_label_);
 
   auto * route_help = new QLabel(
-    "Multi-Robot Route applies the command to all three "
+    "Choose Random, Sequential or Loop and press Apply "
+    "Route Mode while all routes are stopped. Multi-Robot "
+    "Route applies Start, Pause, Resume or Stop to all three "
     "routes. Selecting Robot 1, 2 or 3 affects only that "
     "robot. Pause keeps its waypoint reserved; Stop "
     "releases the waypoint.");
@@ -259,6 +298,12 @@ RobotSelectorPanel::RobotSelectorPanel(QWidget * parent)
     &RobotSelectorPanel::stopRoute);
 
   connect(
+    route_mode_apply_button_,
+    &QPushButton::clicked,
+    this,
+    &RobotSelectorPanel::applyRouteMode);
+
+  connect(
     this,
     &RobotSelectorPanel::activeRobotSignal,
     active_robot_label_,
@@ -281,6 +326,19 @@ RobotSelectorPanel::RobotSelectorPanel(QWidget * parent)
     &RobotSelectorPanel::routeResponseSignal,
     route_response_label_,
     &QLabel::setText);
+
+  connect(
+    this,
+    &RobotSelectorPanel::routeModeSignal,
+    this,
+    [this](const QString & mode) {
+      // The backend mode is displayed separately. The dropdown is
+      // intentionally left unchanged so the user has time to choose
+      // a pending mode before pressing Apply Route Mode.
+      route_mode_active_label_->setText(
+        QString("Active mode: %1")
+        .arg(mode));
+    });
 }
 
 
@@ -428,6 +486,13 @@ QString RobotSelectorPanel::selectedRouteTarget() const
 }
 
 
+// RVIZ_ROUTE_MODE_SELECTOR_V1
+QString RobotSelectorPanel::selectedRouteMode() const
+{
+  return route_mode_combo_->currentText().toUpper();
+}
+
+
 void RobotSelectorPanel::publishSelection()
 {
   if (!selection_publisher_) {
@@ -557,6 +622,41 @@ void RobotSelectorPanel::publishRouteCommand(
 }
 
 
+// RVIZ_ROUTE_MODE_SELECTOR_V1
+void RobotSelectorPanel::publishRouteModeCommand()
+{
+  if (!route_command_publisher_) {
+    route_response_label_->setText(
+      "Route command: publisher unavailable");
+
+    return;
+  }
+
+  const QString mode =
+    selectedRouteMode();
+
+  std_msgs::msg::String message;
+
+  message.data =
+    QString("MODE|%1")
+    .arg(mode)
+    .toStdString();
+
+  route_command_publisher_->publish(message);
+
+  route_response_label_->setText(
+    QString(
+      "Route command: apply %1 mode requested")
+    .arg(route_mode_combo_->currentText()));
+}
+
+
+void RobotSelectorPanel::applyRouteMode()
+{
+  publishRouteModeCommand();
+}
+
+
 void RobotSelectorPanel::startRoute()
 {
   publishRouteCommand("START");
@@ -602,18 +702,96 @@ void RobotSelectorPanel::statusCallback(
 void RobotSelectorPanel::routeStatusCallback(
   const std_msgs::msg::String::SharedPtr message)
 {
-  Q_EMIT routeStatusSignal(
+  const QString status =
     QString::fromStdString(
-      message->data));
+    message->data);
+
+  Q_EMIT routeStatusSignal(status);
+
+  // Keep the dropdown synchronized with the mode that the Route
+  // Manager has actually accepted, rather than merely the locally
+  // requested selection.
+  const QString marker = "mode=";
+  const int marker_index =
+    status.indexOf(marker);
+
+  if (marker_index >= 0) {
+    const int value_start =
+      marker_index + marker.size();
+
+    int value_end =
+      status.indexOf(" | ", value_start);
+
+    if (value_end < 0) {
+      value_end = status.size();
+    }
+
+    const QString active_mode =
+      status.mid(
+      value_start,
+      value_end - value_start)
+      .trimmed();
+
+    if (!active_mode.isEmpty()) {
+      Q_EMIT routeModeSignal(active_mode);
+    }
+  }
 }
 
 
 void RobotSelectorPanel::routeResponseCallback(
   const std_msgs::msg::String::SharedPtr message)
 {
+  const QString response =
+    QString::fromStdString(message->data);
+
   Q_EMIT routeResponseSignal(
-    QString::fromStdString(
-      "Route command: " + message->data));
+    QString("Route command: %1")
+    .arg(response));
+
+  // The known-good Route Manager does not include the active route
+  // mode in /omokai/routes/panel_status. Therefore, synchronize the
+  // displayed active mode from an accepted MODE command response.
+  //
+  // Expected response:
+  //   OK | Route mode changed from loop to random.
+  const QString accepted_prefix =
+    "OK | Route mode changed from ";
+
+  if (!response.startsWith(accepted_prefix)) {
+    return;
+  }
+
+  const qsizetype separator_index =
+    response.indexOf(
+      " to ",
+      accepted_prefix.size());
+
+  if (separator_index < 0) {
+    return;
+  }
+
+  const qsizetype mode_start =
+    separator_index + 4;
+
+  qsizetype mode_end =
+    response.indexOf(
+      '.',
+      mode_start);
+
+  if (mode_end < 0) {
+    mode_end = response.size();
+  }
+
+  const QString active_mode =
+    response.mid(
+      mode_start,
+      mode_end - mode_start)
+    .trimmed();
+
+  if (!active_mode.isEmpty()) {
+    Q_EMIT routeModeSignal(active_mode);
+  }
 }
 
 
@@ -629,6 +807,10 @@ void RobotSelectorPanel::save(
   config.mapSetValue(
     "SelectedRouteTarget",
     route_target_combo_->currentText());
+
+  config.mapSetValue(
+    "SelectedRouteMode",
+    route_mode_combo_->currentText());
 }
 
 
@@ -668,6 +850,22 @@ void RobotSelectorPanel::load(
       route_target_combo_->setCurrentIndex(index);
     }
   }
+
+  QString selected_route_mode;
+
+  if (
+    config.mapGetString(
+      "SelectedRouteMode",
+      &selected_route_mode))
+  {
+    const int index =
+      route_mode_combo_->findText(
+      selected_route_mode);
+
+    if (index >= 0) {
+      route_mode_combo_->setCurrentIndex(index);
+    }
+  }
 }
 
 }  // namespace omokai_rviz_plugins
@@ -676,3 +874,6 @@ void RobotSelectorPanel::load(
 PLUGINLIB_EXPORT_CLASS(
   omokai_rviz_plugins::RobotSelectorPanel,
   rviz_common::Panel)
+// OMOKAI_FLEET_STATUS_MOVED_TO_FLEET_MANAGER_V1_2
+// Restored known-good Robot Selector baseline: Fleet status is owned
+// by FleetManagerPanel; no duplicate Fleet-status widgets exist here.

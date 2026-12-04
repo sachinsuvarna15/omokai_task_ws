@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# OMOKAI_ODOM_TF_LATEST_SAMPLE_ONLY_V3
+from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy, DurabilityPolicy
 
 import rclpy
 from rclpy.node import Node
@@ -23,11 +25,12 @@ class OdomTfBroadcaster(Node):
 
         self.tf_broadcaster = TransformBroadcaster(self)
 
+        # OMOKAI_ODOM_TF_LATEST_SAMPLE_ONLY_V1_3: retain only the newest odometry callback.
         self.create_subscription(
             Odometry,
             self.odom_topic,
             self.odom_callback,
-            10
+            QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1, reliability=ReliabilityPolicy.BEST_EFFORT, durability=DurabilityPolicy.VOLATILE)
         )
 
         self.get_logger().info('Odom TF Broadcaster Started')

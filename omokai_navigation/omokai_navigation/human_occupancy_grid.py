@@ -550,7 +550,7 @@ class HumanOccupancyGrid(Node):
 
         except Exception as exc:
             if not self.tf_warning_shown:
-                self.get_logger().warn(
+                self.get_logger().debug(
                     'Could not transform 3D LiDAR at cloud timestamp | '
                     f'source={msg.header.frame_id} | '
                     f'actor_target={self.actor_frame} | '
@@ -797,7 +797,7 @@ class HumanOccupancyGrid(Node):
         self.cloud_count += 1
 
         if self.cloud_count % 50 == 0:
-            self.get_logger().info(
+            self.get_logger().debug(
                 '3D cloud processed | '
                 f'raw: {raw_count} | '
                 f'processed after stride: {processed_count} | '

@@ -1,0 +1,142 @@
+# OMOKAI_PRE_FLEET_MANUAL_PAUSE_RESUME_TRANSPARENT_FLEET_ADAPTER_V1
+# OMOKAI_FLEET_F2_V1_7_ACTION_SAFE_CANCEL_LEADER_ANCHORED_FINALIZATION_CPU
+omokai_fleet_state_manager:
+  ros__parameters:
+    use_sim_time: true
+    robot_ids:
+    - robot_1
+    - robot_2
+    - robot_3
+    amcl_pose_topics:
+    - /robot_1/amcl_pose
+    - /omokai_tb3_rgbd1/amcl_pose
+    - /omokai_tb3_rgbd2/amcl_pose
+    base_frames:
+    - base_footprint
+    - omokai_tb3_rgbd1/base_footprint
+    - omokai_tb3_rgbd2/base_footprint
+    global_frame: map
+    tf_lookup_timeout_sec: 0.05
+    localization_ready_topics:
+    - /omokai/robot_1/localization/ready
+    - /omokai/robot_2/localization/ready
+    - /omokai/robot_3/localization/ready
+    localization_state_topics:
+    - /omokai/robot_1/localization/state
+    - /omokai/robot_2/localization/state
+    - /omokai/robot_3/localization/state
+    navigation_status_topics:
+    - /omokai/navigation/robot_1/status
+    - /omokai/navigation/robot_2/status
+    - /omokai/navigation/robot_3/status
+    route_active_topics:
+    - /omokai/routes/robot_1/active
+    - /omokai/routes/robot_2/active
+    - /omokai/routes/robot_3/active
+    route_status_topics:
+    - /omokai/routes/robot_1/status
+    - /omokai/routes/robot_2/status
+    - /omokai/routes/robot_3/status
+    pose_stale_sec: 1.5
+    publish_hz: 2.0
+    require_all_localized_for_active_mode: true
+    reject_active_route_ownership: true
+    pause_request_topic: /omokai/navigation/pause_request
+    resume_request_topic: /omokai/navigation/resume_request
+omokai_resource_reservation_manager:
+  ros__parameters:
+    use_sim_time: true
+    resource_ids:
+    - aisle_A
+    - intersection_I1
+    - regroup_R1
+    resource_types:
+    - NARROW_AISLE
+    - INTERSECTION
+    - REGROUP_AREA
+    default_lease_sec: 60.0
+    maximum_lease_sec: 300.0
+    publish_hz: 1.0
+omokai_column_formation_coordinator:
+  ros__parameters:
+    use_sim_time: true
+    robot_ids:
+    - robot_1
+    - robot_2
+    - robot_3
+    global_frame: map
+    router_action_name: /omokai/navigation/navigate_to_pose
+    fleet_state_topic: /omokai/fleet/state
+    set_mode_service: /omokai/fleet/set_mode
+    fleet_cancel_service: /omokai/fleet/cancel
+    pause_request_topic: /omokai/navigation/pause_request
+    resume_request_topic: /omokai/navigation/resume_request
+    cancel_request_topic: /omokai/navigation/cancel_request
+    default_spacing_m: 0.50
+    minimum_spacing_m: 0.40
+    maximum_spacing_m: 1.8
+    departure_release_fraction: 1.05
+    minimum_departure_release_m: 0.65
+    control_hz: 1.0
+    status_publish_hz: 1.0
+    router_wait_timeout_sec: 5.0
+    mode_service_timeout_sec: 5.0
+    mode_readiness_wait_timeout_sec: 12.0
+    mode_readiness_retry_interval_sec: 0.4
+    leader_goal_timeout_sec: 600.0
+    final_slot_timeout_sec: 180.0
+    goal_accept_timeout_sec: 8.0
+    follower_update_min_interval_sec: 4.0
+    follower_update_distance_m: 0.38
+    follower_update_yaw_rad: 0.25
+    follower_updates_per_cycle: 1
+    follower_update_skip_navigation_states:
+    - REPLACING
+    - CANCELING
+    - PAUSED
+    - RECOVERING
+    - RESUME_WAIT
+    - RESUMING
+    leader_abort_retry_count: 2
+    leader_abort_retry_backoff_sec: 3.0
+    leader_retry_ready_timeout_sec: 12.0
+    leader_retry_hold_followers: true
+    follower_finalization_retry_count: 2
+    follower_retry_backoff_sec: 3.0
+    follower_retry_ready_timeout_sec: 12.0
+    pre_slot_distance_m: 0.35
+    pre_slot_min_distance_m: 0.05
+    pre_slot_clearance_m: 0.46
+    pre_slot_distance_step_m: 0.05
+    pre_slot_max_approach_angle_rad: 1.05
+    pre_slot_timeout_sec: 120.0
+    follower_no_progress_timeout_sec: 25.0
+    follower_progress_improvement_m: 0.04
+    follower_cancel_result_grace_sec: 3.0
+    finalization_settle_sec: 2.5
+    follower_pose_accept_position_m: 0.18
+    follower_pose_accept_yaw_rad: 0.3
+    motion_heading_distance_m: 0.06
+    hold_resume_confirmation_sec: 0.75
+    physical_recovery_continuation_enabled: true
+    physical_recovery_continuation_timeout_sec: 150.0
+    physical_recovery_resume_confirmation_sec: 1.5
+    unsafe_navigation_states:
+    - RECOVERING
+    - RESUME_WAIT
+    - PHYSICAL_RECOVERY_HOLD
+    - FRONT_OBSTACLE_HOLD
+    - ESCAPE_CHECK
+    - ESCAPING
+    - ESCAPE_PLANNING
+    - ESCAPE_ALIGNING
+    - SYNC_WAIT
+    - LOCALIZATION_FAILED
+    - STUCK_HOLD
+    leader_pose_accept_position_m: 0.30
+    leader_pose_accept_yaw_rad: 0.3
+    leader_pose_accept_stable_sec: 1.5
+    leader_no_progress_timeout_sec: 35.0
+    leader_progress_improvement_m: 0.05
+    leader_cancel_result_grace_sec: 3.0
+    internal_cancel_ack_timeout_sec: 2.0

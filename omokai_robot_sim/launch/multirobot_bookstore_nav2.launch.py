@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# OMOKAI_FLEET_F2_ISOLATED_CONTINUOUS_FORMATION_V7_1_LAUNCH
+# OMOKAI_RVIZ_STALE_TF_DROP_FIX_V3
 
 import os
 import re
@@ -7,6 +9,7 @@ from pathlib import Path
 
 from launch import LaunchDescription
 from launch.actions import (
+    EmitEvent,
     ExecuteProcess,
     IncludeLaunchDescription,
     RegisterEventHandler,
@@ -14,13 +17,14 @@ from launch.actions import (
     TimerAction,
 )
 from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
 
 # ============================================================
-# MULTI-ROBOT BOOKSTORE STATIC-MAP NAV2 — PHASE 1
-# Revision: staggered, respawn-capable AMCL lifecycle management
+# MULTI-ROBOT BOOKSTORE STATIC-MAP NAV2 — COMPLETE DETERMINISTIC STARTUP
+# Revision: V3.3.3 — temporary original shelf-escape trial restore
 #
 # Starts:
 #   - the proven Bookstore simulation and original robot
@@ -464,6 +468,51 @@ def create_exact_robot_model_clone(
         robot_name=robot_name,
     )
 
+    # DETERMINISTIC_CLONE_VISUAL_ASSETS_V1
+    #
+    # The working robot SDF uses model://omokai_tb3_rgbd/... mesh URIs.
+    # Resolve those meshes explicitly to the copied clone directory so
+    # Gazebo GUI rendering does not depend on model-path lookup order.
+    source_model_uri = 'model://omokai_tb3_rgbd/'
+    clone_file_uri = f'file://{target_dir.as_posix()}/'
+    model_uri_replacements = sdf_text.count(source_model_uri)
+    sdf_text = sdf_text.replace(source_model_uri, clone_file_uri)
+
+    if model_uri_replacements < 1:
+        raise RuntimeError(
+            f'No visual mesh URI using {source_model_uri} was found while '
+            f'building {robot_name}. Refusing to spawn a clone whose visual '
+            'assets cannot be verified.'
+        )
+
+    visual_count = len(
+        re.findall(r'<visual\b', sdf_text, re.IGNORECASE)
+    )
+
+    if visual_count < 3:
+        raise RuntimeError(
+            f'Clone {robot_name} contains only {visual_count} visual blocks; '
+            'the robot would be physically present but not fully visible.'
+        )
+
+    clone_file_uris = re.findall(
+        r'<uri>\s*file://(.*?)\s*</uri>',
+        sdf_text,
+        re.IGNORECASE | re.DOTALL,
+    )
+
+    missing_clone_assets = [
+        uri.strip()
+        for uri in clone_file_uris
+        if '/meshes/' in uri and not Path(uri.strip()).is_file()
+    ]
+
+    if missing_clone_assets:
+        raise RuntimeError(
+            f'Clone {robot_name} has missing visual mesh files:\n  - '
+            + '\n  - '.join(missing_clone_assets)
+        )
+
     if topic_change_count < 2:
         raise RuntimeError(
             f'Only {topic_change_count} topic fields were found '
@@ -484,6 +533,35 @@ def create_exact_robot_model_clone(
         sdf_text,
         encoding='utf-8',
     )
+
+    # Keep clone metadata consistent with the SDF entity name. This avoids
+    # ambiguous identity in Gazebo resource and GUI tooling.
+    target_config = target_dir / 'model.config'
+
+    if target_config.is_file():
+        config_text = target_config.read_text(
+            encoding='utf-8',
+            errors='ignore',
+        )
+        config_text, config_name_changes = re.subn(
+            r'(<name>).*?(</name>)',
+            lambda match: (
+                match.group(1)
+                + robot_name
+                + match.group(2)
+            ),
+            config_text,
+            count=1,
+            flags=re.DOTALL,
+        )
+
+        if config_name_changes == 1:
+            # target_config may currently be a hard link to the source.
+            target_config.unlink()
+            target_config.write_text(
+                config_text,
+                encoding='utf-8',
+            )
 
     return str(target_sdf)
 
@@ -552,8 +630,8 @@ def make_amcl_stack(
     )
 
 
-def make_nav2_stack(namespace: str, params_file: str):
-    """Create one complete namespaced Nav2 navigation stack."""
+def make_nav2_stack(namespace: str, params_file: str, use_formation_mux: bool = False):
+    """Create one complete namespaced Nav2 stack; V7.1 only isolates R2/R3 command ownership outside Nav2."""
 
     tf_remappings = [
         ('/tf', '/tf'),
@@ -566,11 +644,13 @@ def make_nav2_stack(namespace: str, params_file: str):
         'parameters': [params_file],
     }
 
+    nav2_raw_command_topic = 'cmd_vel_nav2_raw' if use_formation_mux else 'cmd_vel_nav'
+
     controller_server = Node(
         package='nav2_controller',
         executable='controller_server',
         name='controller_server',
-        remappings=tf_remappings + [('cmd_vel', 'cmd_vel_nav')],
+        remappings=tf_remappings + [('cmd_vel', nav2_raw_command_topic)],
         **common,
     )
 
@@ -594,7 +674,7 @@ def make_nav2_stack(namespace: str, params_file: str):
         package='nav2_behaviors',
         executable='behavior_server',
         name='behavior_server',
-        remappings=tf_remappings + [('cmd_vel', 'cmd_vel_nav')],
+        remappings=tf_remappings + [('cmd_vel', nav2_raw_command_topic)],
         **common,
     )
 
@@ -653,7 +733,7 @@ def make_nav2_stack(namespace: str, params_file: str):
         }],
     )
 
-    return [
+    servers = [
         controller_server,
         smoother_server,
         planner_server,
@@ -662,8 +742,116 @@ def make_nav2_stack(namespace: str, params_file: str):
         waypoint_follower,
         velocity_smoother,
         collision_monitor,
-        lifecycle_manager,
     ]
+
+    return {
+        'servers': servers,
+        'lifecycle_manager': lifecycle_manager,
+        'node_names': [
+            'controller_server',
+            'smoother_server',
+            'planner_server',
+            'behavior_server',
+            'bt_navigator',
+            'waypoint_follower',
+            'velocity_smoother',
+            'collision_monitor',
+        ],
+    }
+
+
+def stagger_nodes(nodes, step_sec: float = 0.35):
+    """Start one process at a time to avoid a DDS/service creation burst."""
+
+    actions = []
+
+    for index, node in enumerate(nodes):
+        if index == 0:
+            actions.append(node)
+        else:
+            actions.append(
+                TimerAction(
+                    period=index * step_sec,
+                    actions=[node],
+                )
+            )
+
+    return actions
+
+
+def make_nav2_service_gate(
+    namespace: str,
+    node_names: list[str],
+    settle_sec: float = 1.50,
+):
+    """
+    Wait for every lifecycle service before starting LifecycleManager.
+
+    The lifecycle manager is deliberately not launched together with its managed
+    nodes. Under the three-robot Gazebo/MPPI load, a get_state request could race
+    service creation and abort the entire stack.
+    """
+
+    namespace = namespace.strip('/')
+
+    expected_services = '\n'.join(
+        service
+        for node_name in node_names
+        for service in (
+            f'/{namespace}/{node_name}/get_state',
+            f'/{namespace}/{node_name}/change_state',
+        )
+    )
+
+    script = f"""
+        set -e
+
+        EXPECTED='
+{expected_services}
+        '
+
+        echo "[WAIT] /{namespace} Nav2 lifecycle services"
+
+        warning_deadline=$((SECONDS + 90))
+
+        while true; do
+            AVAILABLE="$(
+                timeout 8s ros2 service list 2>/dev/null || true
+            )"
+
+            READY=true
+
+            for SERVICE in ${{EXPECTED}}; do
+                if ! grep -Fxq "${{SERVICE}}" <<< "${{AVAILABLE}}"; then
+                    READY=false
+                    break
+                fi
+            done
+
+            if ${{READY}}; then
+                echo "[OK] /{namespace} all lifecycle services exist"
+                sleep {settle_sec:.2f}
+                echo "[OK] /{namespace} lifecycle services settled"
+                exit 0
+            fi
+
+            if (( SECONDS >= warning_deadline )); then
+                echo "[WARN] /{namespace} still waiting for lifecycle services"
+                warning_deadline=$((SECONDS + 90))
+            fi
+
+            sleep 0.25
+        done
+    """
+
+    return ExecuteProcess(
+        cmd=[
+            'bash',
+            '-lc',
+            script,
+        ],
+        output='screen',
+    )
 
 
 
@@ -1160,6 +1348,13 @@ def generate_launch_description():
         value=motion_lock_plugin_search_path,
     )
 
+    # SAFE_RELEASE_V4_HYBRID_RESTORE
+    #
+    # Gazebo Motion Lock now uses the exact previous SAFE_RELEASE_V4
+    # navigation-status + physical-stability-state ownership model.
+    # No coordinator pose-lock permission or staged-unlock environment
+    # variables are used.
+
     # MULTI_ROBOT_ROUTE_MANAGER_PHASE1_V1_PATH
     bookstore_route_yaml = os.path.join(
         home,
@@ -1256,7 +1451,22 @@ def generate_launch_description():
         'multirobot_bookstore_nav2.rviz',
     )
 
+    # FLEET_FOUNDATION_IN_MAIN_LAUNCH_V6_10_1
+    # Fleet foundation is now owned by this main bringup. The include is
+    # registered before its bootstrap target executes and starts only after
+    # the one-shot GT alignment process exits. Existing Nav2/recovery wiring
+    # in this launch remains untouched.
+    fleet_foundation_launch = os.path.join(
+        home,
+        'omokai_ws',
+        'src',
+        'omokai_fleet_manager',
+        'launch',
+        'fleet_foundation.launch.py',
+    )
+
     required_files = [
+        fleet_foundation_launch,
         single_robot_bookstore_launch,
         burger_urdf,
         map_yaml,
@@ -1305,6 +1515,23 @@ def generate_launch_description():
         source_model_dir=omokai_tb3_model,
         clone_root_dir=cloned_model_root,
         robot_name='omokai_tb3_rgbd2',
+    )
+
+    existing_resource_path = os.environ.get(
+        'GZ_SIM_RESOURCE_PATH',
+        '',
+    )
+    deterministic_resource_paths = [
+        cloned_model_root,
+        omokai_description_models,
+    ]
+
+    if existing_resource_path:
+        deterministic_resource_paths.append(existing_resource_path)
+
+    set_clone_resource_path = SetEnvironmentVariable(
+        name='GZ_SIM_RESOURCE_PATH',
+        value=os.pathsep.join(deterministic_resource_paths),
     )
 
     with open(burger_urdf, 'r', encoding='utf-8') as infp:
@@ -1676,6 +1903,13 @@ def generate_launch_description():
                 omokai_tb3_rgbd2/base_footprint &
             p_tf_3=$!
 
+            # Model-level GT proves the clone entity exists in Gazebo.
+            wait_topic /omokai/robot_2/ground_truth_pose &
+            p_gt_2=$!
+
+            wait_topic /omokai/robot_3/ground_truth_pose &
+            p_gt_3=$!
+
             wait "${p_map}"
             wait "${p_scan_2}"
             wait "${p_odom_2}"
@@ -1683,8 +1917,10 @@ def generate_launch_description():
             wait "${p_scan_3}"
             wait "${p_odom_3}"
             wait "${p_tf_3}"
+            wait "${p_gt_2}"
+            wait "${p_gt_3}"
 
-            echo "[OK] Shared map, original robot and both clones are ready."
+            echo "[OK] Shared map and all three Gazebo robot entities are ready."
             ''',
         ],
         output='screen',
@@ -1816,9 +2052,50 @@ def generate_launch_description():
         params_file=robot_3_params,
     )
 
-    # Wait until all AMCL lifecycle services exist before starting their
-    # managers. This replaces the old 4-13 second stagger with a readiness
-    # check that normally completes in well under a second.
+    # AMCL_LIFECYCLE_SERIALIZATION_V1
+    #
+    # Configure and activate only one AMCL lifecycle manager at a time.
+    # Starting all three managers simultaneously can cause lifecycle service
+    # response timeouts under Gazebo / DDS startup load, leaving clone AMCL
+    # nodes inactive forever while the initial-pose gate waits.
+    def make_amcl_active_gate(node_name: str):
+        return ExecuteProcess(
+            cmd=[
+                'bash',
+                '-lc',
+                f'''
+                set -e
+
+                NODE="{node_name}"
+
+                echo "[WAIT] ${{NODE}} active"
+
+                until timeout 3s ros2 lifecycle get "${{NODE}}" 2>/dev/null \
+                    | grep -q "active \\[3\\]"; do
+                    sleep 0.20
+                done
+
+                echo "[OK] ${{NODE}} active"
+                ''',
+            ],
+            output='screen',
+        )
+
+    robot_1_amcl_active_gate = make_amcl_active_gate(
+        '/robot_1/amcl',
+    )
+
+    robot_2_amcl_active_gate = make_amcl_active_gate(
+        '/omokai_tb3_rgbd1/amcl',
+    )
+
+    robot_3_amcl_active_gate = make_amcl_active_gate(
+        '/omokai_tb3_rgbd2/amcl',
+    )
+
+    # Wait until all AMCL lifecycle services exist before starting the first
+    # manager. Service discovery alone does not prove that three concurrent
+    # lifecycle transitions can be serviced reliably.
     wait_for_amcl_services = ExecuteProcess(
         cmd=[
             'bash',
@@ -1860,38 +2137,93 @@ def generate_launch_description():
         output='screen',
     )
 
+    # ALL_THREE_AMCL_SEED_BARRIER_V3
+    #
+    # AMCL initial poses are published one robot at a time. Each robot must
+    # produce a fresh amcl_pose and map->odom TF before the next robot is
+    # seeded. This avoids three concurrent ros2 CLI publishers competing for
+    # DDS discovery under simulator load.
+    #
+    # These processes never exit on a transient failure. OnProcessExit is used
+    # as a success edge, so every gate below exits only after its condition is
+    # actually satisfied.
     initial_pose_bootstrap = ExecuteProcess(
         cmd=[
             'bash',
             '-lc',
             r'''
-            set -e
+            set +e
 
             wait_active() {
                 local node="$1"
-                echo "[WAIT] ${node} active"
 
-                until timeout 3s ros2 lifecycle get "${node}" 2>/dev/null \
-                    | grep -q "active \[3\]"; do
-                    sleep 0.20
+                echo "[AMCL SEED WAIT] ${node} active"
+
+                while true; do
+                    if timeout 4s ros2 lifecycle get "${node}" 2>/dev/null \
+                        | grep -q "active \[3\]"; then
+                        echo "[AMCL SEED OK] ${node} active"
+                        return 0
+                    fi
+
+                    sleep 0.50
                 done
-
-                echo "[OK] ${node} active"
             }
 
             wait_initialpose_subscriber() {
                 local topic="$1"
-                echo "[WAIT] subscriber on ${topic}"
 
-                until timeout 2s ros2 topic info "${topic}" 2>/dev/null \
-                    | grep -Eq "Subscription count: [1-9]"; do
-                    sleep 0.20
+                echo "[AMCL SEED WAIT] subscriber on ${topic}"
+
+                while true; do
+                    if timeout 4s ros2 topic info "${topic}" 2>/dev/null \
+                        | grep -Eq "Subscription count: [1-9]"; then
+                        echo "[AMCL SEED OK] subscriber on ${topic}"
+                        return 0
+                    fi
+
+                    sleep 0.50
                 done
-
-                echo "[OK] subscriber on ${topic}"
             }
 
-            publish_pose() {
+            wait_topic_sample() {
+                local topic="$1"
+                local label="$2"
+                local deadline=$((SECONDS + 35))
+
+                while (( SECONDS < deadline )); do
+                    if timeout 5s ros2 topic echo "${topic}" --once \
+                        >/dev/null 2>&1; then
+                        echo "[AMCL SEED OK] ${label}: ${topic}"
+                        return 0
+                    fi
+
+                    sleep 0.50
+                done
+
+                return 1
+            }
+
+            wait_tf() {
+                local parent="$1"
+                local child="$2"
+                local deadline=$((SECONDS + 35))
+
+                while (( SECONDS < deadline )); do
+                    if timeout 4s ros2 run tf2_ros tf2_echo \
+                        "${parent}" "${child}" 2>/dev/null \
+                        | grep -q "Translation:"; then
+                        echo "[AMCL SEED OK] TF ${parent} -> ${child}"
+                        return 0
+                    fi
+
+                    sleep 0.50
+                done
+
+                return 1
+            }
+
+            publish_pose_burst() {
                 local topic="$1"
                 local x="$2"
                 local y="$3"
@@ -1900,145 +2232,213 @@ def generate_launch_description():
 
                 local msg="{header: {frame_id: map}, pose: {pose: {position: {x: ${x}, y: ${y}, z: 0.0}, orientation: {x: 0.0, y: 0.0, z: ${qz}, w: ${qw}}}, covariance: [0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0685]}}"
 
-                echo "[INIT] ${topic}: x=${x}, y=${y}"
+                echo "[AMCL SEED] ${topic}: x=${x}, y=${y}"
 
-                # RELIABLE_INITIALPOSE_BURST_V1
-                # Allow the DDS connection to finish settling.
-                sleep 0.50
+                sleep 0.75
 
-                local attempt
+                for publication in 1 2 3; do
+                    echo "[AMCL SEED] ${topic}: publication ${publication}/3"
 
-                for attempt in 1 2 3; do
-                    echo "[INIT] ${topic}: publication ${attempt}/3"
-
-                    ros2 topic pub --once "${topic}" \
+                    timeout 8s ros2 topic pub --once "${topic}" \
                         geometry_msgs/msg/PoseWithCovarianceStamped \
-                        "${msg}" > /dev/null
+                        "${msg}" >/dev/null 2>&1 || true
 
-                    sleep 0.35
+                    sleep 0.60
                 done
             }
 
-            wait_active /robot_1/amcl &
-            p_active_1=$!
+            seed_robot() {
+                local robot="$1"
+                local amcl_node="$2"
+                local initialpose_topic="$3"
+                local amcl_pose_topic="$4"
+                local odom_frame="$5"
+                local x="$6"
+                local y="$7"
+                local qz="$8"
+                local qw="$9"
+                local cycle=0
 
-            wait_active /omokai_tb3_rgbd1/amcl &
-            p_active_2=$!
+                wait_active "${amcl_node}"
+                wait_initialpose_subscriber "${initialpose_topic}"
 
-            wait_active /omokai_tb3_rgbd2/amcl &
-            p_active_3=$!
+                while true; do
+                    cycle=$((cycle + 1))
 
-            wait "${p_active_1}"
-            wait "${p_active_2}"
-            wait "${p_active_3}"
+                    echo "============================================================"
+                    echo "[AMCL SEED] ${robot}: cycle ${cycle}"
+                    echo "============================================================"
 
-            wait_initialpose_subscriber /robot_1/initialpose &
-            p_sub_1=$!
+                    publish_pose_burst \
+                        "${initialpose_topic}" \
+                        "${x}" "${y}" "${qz}" "${qw}"
 
-            wait_initialpose_subscriber \
-                /omokai_tb3_rgbd1/initialpose &
-            p_sub_2=$!
+                    if wait_topic_sample \
+                        "${amcl_pose_topic}" \
+                        "${robot} fresh amcl_pose" \
+                        && wait_tf map "${odom_frame}"; then
 
-            wait_initialpose_subscriber \
-                /omokai_tb3_rgbd2/initialpose &
-            p_sub_3=$!
+                        echo "[AMCL SEED READY] ${robot}"
+                        return 0
+                    fi
 
-            wait "${p_sub_1}"
-            wait "${p_sub_2}"
-            wait "${p_sub_3}"
+                    echo "[AMCL SEED RETRY] ${robot} did not produce both"
+                    echo "  fresh amcl_pose and map->odom TF."
 
-            publish_pose \
+                    sleep 1.50
+                done
+            }
+
+            echo "[AMCL SEED] Seeding all three robots in deterministic order."
+
+            seed_robot \
+                robot_1 \
+                /robot_1/amcl \
                 /robot_1/initialpose \
+                /robot_1/amcl_pose \
+                odom \
                 -2.464 \
                 6.774 \
                 -0.725664721743 \
-                0.688048480572 &
-            p_pose_1=$!
+                0.688048480572
 
-            publish_pose \
+            seed_robot \
+                robot_2 \
+                /omokai_tb3_rgbd1/amcl \
                 /omokai_tb3_rgbd1/initialpose \
+                /omokai_tb3_rgbd1/amcl_pose \
+                omokai_tb3_rgbd1/odom \
                 -1.6569501876831055 \
                 6.801538944244385 \
                 -0.706825181105 \
-                0.707388269167 &
-            p_pose_2=$!
+                0.707388269167
 
-            publish_pose \
+            seed_robot \
+                robot_3 \
+                /omokai_tb3_rgbd2/amcl \
                 /omokai_tb3_rgbd2/initialpose \
+                /omokai_tb3_rgbd2/amcl_pose \
+                omokai_tb3_rgbd2/odom \
                 -3.2569501876831055 \
                 6.801538944244385 \
                 -0.706825181105 \
-                0.707388269167 &
-            p_pose_3=$!
+                0.707388269167
 
-            wait "${p_pose_1}"
-            wait "${p_pose_2}"
-            wait "${p_pose_3}"
-
-            echo "[OK] Initial AMCL poses published."
+            echo "============================================================"
+            echo "[AMCL SEED COMPLETE] all three AMCL poses and TFs are ready"
+            echo "============================================================"
             ''',
         ],
         output='screen',
     )
 
-    wait_for_localization_ready = ExecuteProcess(
-        cmd=[
-            'bash',
-            '-lc',
-            r'''
-            set -e
+    # V3_2_AMCL_SEED_SUCCESS_EDGE
+    #
+    # initial_pose_bootstrap already exits only after every robot has produced:
+    #   - a fresh amcl_pose sample
+    #   - a valid map -> odom transform
+    #
+    # Do not run a second ros2 topic echo barrier here. The second barrier used
+    # short-lived volatile CLI subscribers and could falsely report one missing
+    # robot after the first process had already verified all three.
 
-            wait_tf() {
-                local parent="$1"
-                local child="$2"
-                echo "[WAIT] TF ${parent} -> ${child}"
 
-                until timeout 2s ros2 run tf2_ros tf2_echo \
-                    "${parent}" "${child}" 2>/dev/null \
-                    | grep -q "Translation:"; do
-                    sleep 0.20
-                done
+    # ================================================================
+    # OMOKAI SELECTED-LEADER STAGE 1 V3
+    # ISOLATED ROBOT-1 FORMATION CONTROLLER SERVER
+    #
+    # IMPORTANT:
+    #   - normal /robot_1/controller_server remains completely unchanged
+    #   - this server has its own namespace and lifecycle
+    #   - its output is deliberately routed to a dead diagnostic topic
+    #   - no mux / formation_follower / coordinator ownership is wired yet
+    # ================================================================
 
-                echo "[OK] TF ${parent} -> ${child}"
-            }
+    robot_1_formation_params = os.path.join(
+        nav_config_dir,
+        'multirobot_nav2_robot1_formation_isolated.yaml',
+    )
 
-            wait_tf map odom &
-            p_tf_1=$!
-
-            wait_tf map omokai_tb3_rgbd1/odom &
-            p_tf_2=$!
-
-            wait_tf map omokai_tb3_rgbd2/odom &
-            p_tf_3=$!
-
-            wait "${p_tf_1}"
-            wait "${p_tf_2}"
-            wait "${p_tf_3}"
-
-            echo "[OK] All AMCL map -> odom transforms are available."
-            ''',
-        ],
+    robot_1_formation_controller_server = Node(
+        package='nav2_controller',
+        executable='controller_server',
+        namespace='robot_1_formation',
+        name='controller_server',
         output='screen',
+        parameters=[robot_1_formation_params],
+        remappings=[
+            ('/tf', '/tf'),
+            ('/tf_static', '/tf_static'),
+
+            # Stage-1 V3 safety isolation:
+            # this MUST NOT enter the physical command chain.
+            ('cmd_vel', '/omokai/robot_1/formation_isolated/cmd_vel_dead'),
+        ],
+    )
+
+    robot_1_formation_lifecycle_manager = Node(
+        package='nav2_lifecycle_manager',
+        executable='lifecycle_manager',
+        namespace='robot_1_formation',
+        name='lifecycle_manager_formation',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'autostart': True,
+            'bond_timeout': 20.0,
+            'node_names': [
+                'controller_server',
+            ],
+        }],
     )
 
     robot_1_nav2 = make_nav2_stack(
         namespace='robot_1',
         params_file=robot_1_params,
+        use_formation_mux=True,
     )
 
     robot_2_nav2 = make_nav2_stack(
         namespace='omokai_tb3_rgbd1',
         params_file=robot_2_params,
+        use_formation_mux=True,
     )
 
     robot_3_nav2 = make_nav2_stack(
         namespace='omokai_tb3_rgbd2',
         params_file=robot_3_params,
+        use_formation_mux=True,
     )
 
     human_nav2 = make_human_nav2_stack(
         params_file=human_nav2_params,
         behavior_tree_file=human_bt_xml,
+    )
+
+    robot_1_nav2_services_ready = make_nav2_service_gate(
+        namespace='robot_1',
+        node_names=robot_1_nav2['node_names'],
+    )
+
+    robot_2_nav2_services_ready = make_nav2_service_gate(
+        namespace='omokai_tb3_rgbd1',
+        node_names=robot_2_nav2['node_names'],
+    )
+
+    robot_3_nav2_services_ready = make_nav2_service_gate(
+        namespace='omokai_tb3_rgbd2',
+        node_names=robot_3_nav2['node_names'],
+    )
+
+    human_nav2_services_ready = make_nav2_service_gate(
+        namespace='human_nav2',
+        node_names=[
+            'planner_server',
+            'smoother_server',
+            'controller_server',
+            'bt_navigator',
+            'velocity_smoother',
+        ],
     )
 
     ground_truth_pose_publisher = Node(
@@ -2060,8 +2460,8 @@ def generate_launch_description():
                 '/omokai/robot_2/ground_truth_pose',
                 '/omokai/robot_3/ground_truth_pose',
             ],
-            'max_input_rate_hz': 5,
-            'publish_rate_hz': 5.0,
+            'max_input_rate_hz': 10,
+            'publish_rate_hz': 10.0,
         }],
         respawn=True,
         respawn_delay=2.0,
@@ -2094,169 +2494,398 @@ def generate_launch_description():
         ground_truth_topic='/omokai/robot_3/ground_truth_pose',
     )
 
-    # PARALLEL_ONE_SHOT_GT_BOOTSTRAP
-    # Start all three initial GT alignments together and exit promptly. This
-    # process never waits/retries for 150 seconds and therefore cannot keep
-    # serially retriggering recovery after normal navigation has begun.
+    # ALL_THREE_GT_LOCALIZATION_BARRIER_V3_2
+    #
+    # Use one persistent rclpy process for the complete bootstrap.
+    #
+    # The V3 shell implementation repeatedly created short-lived
+    # `ros2 topic echo --once` subscribers. Robot 3 actually published
+    # localization_ready=true, but the shell poller missed the retained
+    # sample and kept the launch blocked.
+    #
+    # This process creates each subscription and Trigger client once,
+    # attempts every incomplete robot in round-robin order, and exits
+    # only after all three retained readiness callbacks report true.
+    fleet_foundation = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(fleet_foundation_launch)
+    )
+
     initial_gt_alignment_bootstrap = ExecuteProcess(
         cmd=[
-            'bash',
-            '-lc',
-            r'''
-            set +e
+            'python3',
+            '-u',
+            '-c',
+            r"""
+import time
+from dataclasses import dataclass
+from typing import Dict
 
-            wait_service() {
-                local service="$1"
-                local deadline=$((SECONDS + 45))
-                while (( SECONDS < deadline )); do
-                    if timeout 3s ros2 service type "${service}" 2>/dev/null \
-                        | grep -qx 'std_srvs/srv/Trigger'; then
-                        return 0
-                    fi
-                    sleep 1
-                done
-                return 1
+import rclpy
+
+from geometry_msgs.msg import Pose
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.qos import (
+    DurabilityPolicy,
+    HistoryPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+)
+from sensor_msgs.msg import LaserScan
+from std_msgs.msg import Bool
+from std_srvs.srv import Trigger
+
+
+@dataclass(frozen=True)
+class RobotConfig:
+    robot_id: str
+    odom_topic: str
+    scan_topic: str
+    ground_truth_topic: str
+    ready_topic: str
+    trigger_service: str
+
+
+ROBOTS = (
+    RobotConfig(
+        robot_id='robot_1',
+        odom_topic='/odom',
+        scan_topic='/scan',
+        ground_truth_topic='/omokai/robot_1/ground_truth_pose',
+        ready_topic='/omokai/robot_1/localization/ready',
+        trigger_service='/omokai/robot_1/localization/set_2d_pose_from_gt',
+    ),
+    RobotConfig(
+        robot_id='robot_2',
+        odom_topic='/omokai_tb3_rgbd1/odom',
+        scan_topic='/omokai_tb3_rgbd1/scan',
+        ground_truth_topic='/omokai/robot_2/ground_truth_pose',
+        ready_topic='/omokai/robot_2/localization/ready',
+        trigger_service='/omokai/robot_2/localization/set_2d_pose_from_gt',
+    ),
+    RobotConfig(
+        robot_id='robot_3',
+        odom_topic='/omokai_tb3_rgbd2/odom',
+        scan_topic='/omokai_tb3_rgbd2/scan',
+        ground_truth_topic='/omokai/robot_3/ground_truth_pose',
+        ready_topic='/omokai/robot_3/localization/ready',
+        trigger_service='/omokai/robot_3/localization/set_2d_pose_from_gt',
+    ),
+)
+
+
+class ThreeRobotLocalizationBootstrap(Node):
+    def __init__(self):
+        super().__init__('three_robot_localization_bootstrap')
+
+        retained_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+
+        sensor_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            durability=DurabilityPolicy.VOLATILE,
+        )
+
+        reliable_volatile_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.VOLATILE,
+        )
+
+        self.ready: Dict[str, bool] = {
+            config.robot_id: False
+            for config in ROBOTS
+        }
+
+        self.sample_generation: Dict[str, Dict[str, int]] = {
+            config.robot_id: {
+                'ground_truth': 0,
+                'odom': 0,
+                'scan': 0,
             }
+            for config in ROBOTS
+        }
 
-            # BOOTSTRAP_FRESH_ODOM_SCAN_V1
-            # A localization service being available does not mean its
-            # subscriptions have already received fresh odometry and scan
-            # samples. Require three newly received volatile samples before
-            # triggering the no-spin GT alignment.
-            wait_fresh_stream() {
-                local topic="$1"
-                local label="$2"
-                local deadline=$((SECONDS + 30))
-                local consecutive=0
+        # V3_3_1_RCLPY_RESERVED_PROPERTY_FIX
+        #
+        # rclpy.node.Node exposes read-only `clients` and `subscriptions`
+        # properties. Use private ownership containers with distinct names.
+        self.trigger_clients = {}
+        self.input_subscriptions = []
 
-                echo "[BOOTSTRAP WAIT] ${label}: ${topic}"
+        for config in ROBOTS:
+            self.input_subscriptions.append(
+                self.create_subscription(
+                    Bool,
+                    config.ready_topic,
+                    lambda msg, rid=config.robot_id:
+                    self.ready_callback(rid, msg),
+                    retained_qos,
+                )
+            )
 
-                while (( SECONDS < deadline )); do
-                    if timeout 4s ros2 topic echo \
-                        "${topic}" --once >/dev/null 2>&1; then
-                        consecutive=$((consecutive + 1))
+            self.input_subscriptions.append(
+                self.create_subscription(
+                    Pose,
+                    config.ground_truth_topic,
+                    lambda _msg, rid=config.robot_id:
+                    self.sample_callback(rid, 'ground_truth'),
+                    reliable_volatile_qos,
+                )
+            )
 
-                        if (( consecutive >= 3 )); then
-                            echo "[BOOTSTRAP OK] ${label}: 3 fresh samples received"
-                            return 0
-                        fi
-                    else
-                        consecutive=0
-                    fi
+            self.input_subscriptions.append(
+                self.create_subscription(
+                    Odometry,
+                    config.odom_topic,
+                    lambda _msg, rid=config.robot_id:
+                    self.sample_callback(rid, 'odom'),
+                    sensor_qos,
+                )
+            )
 
-                    sleep 0.20
-                done
+            self.input_subscriptions.append(
+                self.create_subscription(
+                    LaserScan,
+                    config.scan_topic,
+                    lambda _msg, rid=config.robot_id:
+                    self.sample_callback(rid, 'scan'),
+                    sensor_qos,
+                )
+            )
 
-                echo "[BOOTSTRAP ERROR] ${label} did not become fresh: ${topic}"
-                return 1
-            }
+            self.trigger_clients[config.robot_id] = self.create_client(
+                Trigger,
+                config.trigger_service,
+            )
 
-            wait_localization_ready() {
-                local ready_topic="$1"
-                local deadline=$((SECONDS + 35))
+    def ready_callback(self, robot_id: str, msg: Bool):
+        value = bool(msg.data)
+        previous = self.ready[robot_id]
+        self.ready[robot_id] = value
 
-                while (( SECONDS < deadline )); do
-                    if timeout 3s ros2 topic echo \
-                        "${ready_topic}" --once \
-                        --qos-durability transient_local 2>/dev/null \
-                        | grep -q 'data: true'; then
-                        return 0
-                    fi
+        if value != previous:
+            print(
+                f'[LOCALIZATION READY CALLBACK] '
+                f'{robot_id}={str(value).lower()}',
+                flush=True,
+            )
 
-                    sleep 0.50
-                done
+    def sample_callback(self, robot_id: str, stream: str):
+        self.sample_generation[robot_id][stream] += 1
 
-                return 1
-            }
+    def spin_until(self, predicate, label: str, timeout_sec=None):
+        start = time.monotonic()
+        next_log = start
 
-            trigger_robot() {
-                local robot="$1"
-                local service="/omokai/${robot}/localization/set_2d_pose_from_gt"
-                local ready_topic="/omokai/${robot}/localization/ready"
-                local odom_topic=""
-                local scan_topic=""
+        while rclpy.ok():
+            rclpy.spin_once(self, timeout_sec=0.10)
 
-                case "${robot}" in
-                    robot_1)
-                        odom_topic="/odom"
-                        scan_topic="/scan"
-                        ;;
-                    robot_2)
-                        odom_topic="/omokai_tb3_rgbd1/odom"
-                        scan_topic="/omokai_tb3_rgbd1/scan"
-                        ;;
-                    robot_3)
-                        odom_topic="/omokai_tb3_rgbd2/odom"
-                        scan_topic="/omokai_tb3_rgbd2/scan"
-                        ;;
-                    *)
-                        echo "[BOOTSTRAP ERROR] Unknown robot: ${robot}"
-                        return 1
-                        ;;
-                esac
+            if predicate():
+                print(f'[OK] {label}', flush=True)
+                return True
 
-                if timeout 2s ros2 topic echo "${ready_topic}" --once \
-                    --qos-durability transient_local 2>/dev/null \
-                    | grep -q 'data: true'; then
-                    echo "[BOOTSTRAP] ${robot} already READY; skipping."
-                    return 0
-                fi
+            now = time.monotonic()
 
-                if ! wait_service "${service}"; then
-                    echo "[BOOTSTRAP ERROR] service unavailable for ${robot}"
-                    return 1
-                fi
+            if timeout_sec is not None and now - start >= timeout_sec:
+                print(f'[TIMEOUT] {label}', flush=True)
+                return False
 
-                if ! wait_fresh_stream "${odom_topic}" "${robot} odom"; then
-                    return 1
-                fi
+            if now >= next_log:
+                print(f'[WAIT] {label}', flush=True)
+                next_log = now + 5.0
 
-                if ! wait_fresh_stream "${scan_topic}" "${robot} scan"; then
-                    return 1
-                fi
+        return False
 
-                # Give TF one short interval to include the timestamps of the
-                # fresh scan samples before localization validation starts.
-                sleep 0.75
+    def wait_for_service(self, config: RobotConfig):
+        client = self.trigger_clients[config.robot_id]
 
-                local attempt
+        return self.spin_until(
+            lambda: client.wait_for_service(timeout_sec=0.0),
+            f'{config.robot_id} Trigger service '
+            f'{config.trigger_service}',
+            timeout_sec=None,
+        )
 
-                for attempt in 1 2; do
-                    echo "[BOOTSTRAP ALIGN] ${robot}: direct no-spin GT alignment attempt ${attempt}/2"
+    def wait_for_new_inputs(self, config: RobotConfig):
+        robot_id = config.robot_id
+        baseline = dict(self.sample_generation[robot_id])
 
-                    timeout 12s ros2 service call \
-                        "${service}" std_srvs/srv/Trigger "{}" || true
+        return self.spin_until(
+            lambda: all(
+                self.sample_generation[robot_id][stream]
+                > baseline[stream]
+                for stream in ('ground_truth', 'odom', 'scan')
+            ),
+            f'{robot_id} fresh ground-truth, odom and scan samples',
+            timeout_sec=None,
+        )
 
-                    if wait_localization_ready "${ready_topic}"; then
-                        echo "[BOOTSTRAP READY] ${robot}"
-                        return 0
-                    fi
+    def trigger(self, config: RobotConfig):
+        client = self.trigger_clients[config.robot_id]
+        future = client.call_async(Trigger.Request())
 
-                    echo "[BOOTSTRAP RETRY] ${robot} did not become localization-ready"
+        completed = self.spin_until(
+            future.done,
+            f'{config.robot_id} localization Trigger response',
+            timeout_sec=20.0,
+        )
 
-                    if (( attempt < 2 )); then
-                        wait_fresh_stream "${odom_topic}" "${robot} odom retry" \
-                            || return 1
-                        wait_fresh_stream "${scan_topic}" "${robot} scan retry" \
-                            || return 1
-                        sleep 0.75
-                    fi
-                done
+        if not completed:
+            return False
 
-                echo "[BOOTSTRAP ERROR] ${robot} localization failed after 2 attempts"
-                return 1
-            }
+        try:
+            response = future.result()
+        except Exception as exc:
+            print(
+                f'[LOCALIZATION SERVICE ERROR] '
+                f'{config.robot_id}: {exc}',
+                flush=True,
+            )
+            return False
 
-            echo "[BOOTSTRAP] Triggering robot_1, robot_2 and robot_3 in parallel."
-            trigger_robot robot_1 & pid1=$!
-            trigger_robot robot_2 & pid2=$!
-            trigger_robot robot_3 & pid3=$!
+        print(
+            f'[LOCALIZATION SERVICE RESPONSE] '
+            f'{config.robot_id} | '
+            f'success={response.success} | '
+            f'message={response.message}',
+            flush=True,
+        )
 
-            wait "${pid1}" || true
-            wait "${pid2}" || true
-            wait "${pid3}" || true
-            echo "[DONE] Parallel one-shot GT bootstrap requests finished."
-            ''',
+        return bool(response.success)
+
+    def wait_ready(self, config: RobotConfig):
+        return self.spin_until(
+            lambda: self.ready[config.robot_id],
+            f'{config.robot_id} retained localization ready=true',
+            timeout_sec=90.0,
+        )
+
+    def attempt_robot(self, config: RobotConfig):
+        robot_id = config.robot_id
+
+        if self.ready[robot_id]:
+            print(
+                f'[LOCALIZATION SKIP] {robot_id} already READY',
+                flush=True,
+            )
+            return True
+
+        self.wait_for_service(config)
+        self.wait_for_new_inputs(config)
+
+        print(
+            f'[LOCALIZATION TRIGGER] {robot_id}: '
+            f'trusted GT no-spin alignment',
+            flush=True,
+        )
+
+        if not self.trigger(config):
+            print(
+                f'[LOCALIZATION RETRY NEEDED] '
+                f'{robot_id}: Trigger did not start',
+                flush=True,
+            )
+            return False
+
+        if self.wait_ready(config):
+            print(
+                f'[LOCALIZATION READY] {robot_id}',
+                flush=True,
+            )
+            return True
+
+        print(
+            f'[LOCALIZATION RETRY NEEDED] '
+            f'{robot_id}: ready=true was not observed',
+            flush=True,
+        )
+        return False
+
+
+def main():
+    rclpy.init()
+    node = ThreeRobotLocalizationBootstrap()
+
+    print(
+        '============================================================',
+        flush=True,
+    )
+    print(
+        '[LOCALIZATION BOOTSTRAP] '
+        'persistent all-three round-robin barrier',
+        flush=True,
+    )
+    print(
+        '============================================================',
+        flush=True,
+    )
+
+    round_number = 0
+
+    try:
+        while rclpy.ok():
+            round_number += 1
+
+            print(
+                '============================================================',
+                flush=True,
+            )
+            print(
+                f'[LOCALIZATION ROUND] {round_number}',
+                flush=True,
+            )
+            print(
+                '============================================================',
+                flush=True,
+            )
+
+            for config in ROBOTS:
+                node.attempt_robot(config)
+
+            print('[LOCALIZATION STATUS]', flush=True)
+
+            for config in ROBOTS:
+                print(
+                    f'  {config.robot_id}='
+                    f'{str(node.ready[config.robot_id]).lower()}',
+                    flush=True,
+                )
+
+            if all(node.ready.values()):
+                print(
+                    '============================================================',
+                    flush=True,
+                )
+                print(
+                    '[ALL ROBOTS LOCALIZATION READY]',
+                    flush=True,
+                )
+                print(
+                    'robot_1=true | robot_2=true | robot_3=true',
+                    flush=True,
+                )
+                print(
+                    '============================================================',
+                    flush=True,
+                )
+                break
+
+            time.sleep(1.0)
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+main()
+""",
         ],
         output='screen',
     )
@@ -2373,13 +3002,94 @@ def generate_launch_description():
     #   goal replacement, cancellation and resume handoff.
     # It releases motion only after localization is accepted and the router
     # reports NAVIGATING for that robot.
+    # OMOKAI_F2_PREDICTIVE_RENDEZVOUS_ENTRY_MANAGER_V1
+    predictive_formation_entry_manager = Node(
+        package='omokai_formation_control',
+        executable='predictive_formation_entry_manager',
+        name='predictive_formation_entry_manager',
+        output='screen',
+        parameters=[{'use_sim_time': True}],
+        respawn=True,
+        respawn_delay=1.0,
+    )
+
+    # Scale only normal R1 command AFTER Collision Monitor and BEFORE
+    # recovery gate. Shelf-escape override remains a separate gate input.
+    robot_1_entry_pace_proxy = Node(
+        package='omokai_formation_control',
+        executable='entry_pace_proxy',
+        name='entry_pace_proxy_robot_1',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'robot_id': 'robot_1',
+            'raw_topic': '/robot_1/cmd_vel_collision_checked',
+            'output_topic': '/robot_1/cmd_vel_entry_paced',
+            'scale_topic': '/omokai/fleet/formation/leader_entry_pace_scale',
+            'scale_timeout_sec': 0.60,
+            'scale_down_per_sec': 0.80,
+            'scale_up_per_sec': 0.30,
+        }],
+        respawn=True,
+        respawn_delay=1.0,
+    )
+
+    # SELECTED-LEADER STAGE 2F-B1
+    #
+    # All robots now have the same physical leader-pace boundary after
+    # Collision Monitor and before recovery_cmd_vel_gate. The proxy itself
+    # applies leader scale only when its robot_id matches selected_leader.
+    robot_2_entry_pace_proxy = Node(
+        package='omokai_formation_control',
+        executable='entry_pace_proxy',
+        name='entry_pace_proxy_robot_2',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'robot_id': 'robot_2',
+            'raw_topic':
+                '/omokai_tb3_rgbd1/cmd_vel_collision_checked',
+            'output_topic':
+                '/omokai_tb3_rgbd1/cmd_vel_entry_paced',
+            'scale_topic':
+                '/omokai/fleet/formation/leader_entry_pace_scale',
+            'scale_timeout_sec': 0.60,
+            'scale_down_per_sec': 0.80,
+            'scale_up_per_sec': 0.30,
+        }],
+        respawn=True,
+        respawn_delay=1.0,
+    )
+
+    robot_3_entry_pace_proxy = Node(
+        package='omokai_formation_control',
+        executable='entry_pace_proxy',
+        name='entry_pace_proxy_robot_3',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'robot_id': 'robot_3',
+            'raw_topic':
+                '/omokai_tb3_rgbd2/cmd_vel_collision_checked',
+            'output_topic':
+                '/omokai_tb3_rgbd2/cmd_vel_entry_paced',
+            'scale_topic':
+                '/omokai/fleet/formation/leader_entry_pace_scale',
+            'scale_timeout_sec': 0.60,
+            'scale_down_per_sec': 0.80,
+            'scale_up_per_sec': 0.30,
+        }],
+        respawn=True,
+        respawn_delay=1.0,
+    )
+
     recovery_cmd_vel_gate_robot_1 = Node(
         package='omokai_navigation',
         executable='recovery_cmd_vel_gate',
         name='recovery_cmd_vel_gate_robot_1',
         output='screen',
         parameters=[{
-            'input_topic': '/robot_1/cmd_vel_collision_checked',
+            'input_topic': '/robot_1/cmd_vel_entry_paced',
             'output_topic': '/cmd_vel',
             'localization_state_topic':
                 '/omokai/robot_1/localization/state',
@@ -2388,6 +3098,7 @@ def generate_launch_description():
                 '/omokai/navigation/robot_1/status',
             'physical_stability_ready_topic':
                 '/omokai/robot_1/physical_stability/ready',
+            # V3_3_3_SHELF_ESCAPE_TRIAL_RESTORE
             'override_input_topic':
                 '/omokai/robot_1/shelf_escape/cmd_vel',
             'override_active_topic':
@@ -2407,7 +3118,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'input_topic':
-                '/omokai_tb3_rgbd1/cmd_vel_collision_checked',
+                '/omokai_tb3_rgbd1/cmd_vel_entry_paced',
             'output_topic': '/omokai_tb3_rgbd1/cmd_vel',
             'localization_state_topic':
                 '/omokai/robot_2/localization/state',
@@ -2416,6 +3127,7 @@ def generate_launch_description():
                 '/omokai/navigation/robot_2/status',
             'physical_stability_ready_topic':
                 '/omokai/robot_2/physical_stability/ready',
+            # V3_3_3_SHELF_ESCAPE_TRIAL_RESTORE
             'override_input_topic':
                 '/omokai/robot_2/shelf_escape/cmd_vel',
             'override_active_topic':
@@ -2435,7 +3147,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'input_topic':
-                '/omokai_tb3_rgbd2/cmd_vel_collision_checked',
+                '/omokai_tb3_rgbd2/cmd_vel_entry_paced',
             'output_topic': '/omokai_tb3_rgbd2/cmd_vel',
             'localization_state_topic':
                 '/omokai/robot_3/localization/state',
@@ -2444,6 +3156,7 @@ def generate_launch_description():
                 '/omokai/navigation/robot_3/status',
             'physical_stability_ready_topic':
                 '/omokai/robot_3/physical_stability/ready',
+            # V3_3_3_SHELF_ESCAPE_TRIAL_RESTORE
             'override_input_topic':
                 '/omokai/robot_3/shelf_escape/cmd_vel',
             'override_active_topic':
@@ -2456,11 +3169,12 @@ def generate_launch_description():
         respawn_delay=1.0,
     )
 
-    # SAFE_SHELF_ESCAPE_ALL_ROBOTS
-    # Explicit bounded reverse recovery for a robot already trapped inside
-    # the normal Collision Monitor approach polygon. The final velocity gate
-    # permits this override only while localization is accepted and navigation
-    # is in a terminal state.
+    # V3_3_3_SHELF_ESCAPE_TRIAL_RESTORE
+    #
+    # Temporary evidence-driven restoration of the original bounded shelf
+    # escape layer. The algorithm and thresholds below are copied from the
+    # untouched GitHub launch. This does not modify Nav2 planning, smoothing,
+    # MPPI control, Behavior Trees, routes, AMCL, or LaserScan alignment.
     shelf_escape_robot_1 = Node(
         package='omokai_navigation',
         executable='safe_shelf_escape',
@@ -2468,11 +3182,13 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
+            'robot_id': 'robot_1',
+            'ground_truth_topic':
+                '/omokai/robot_1/ground_truth_pose',
             'scan_topic': '/scan',
             'odom_topic': '/odom',
             'localization_state_topic':
                 '/omokai/robot_1/localization/state',
-            # PHYSICAL_STABILITY_READY_TOPICS_V1
             'navigation_status_topic':
                 '/omokai/navigation/robot_1/status',
             'physical_stability_ready_topic':
@@ -2486,8 +3202,13 @@ def generate_launch_description():
             'start_service':
                 '/omokai/robot_1/shelf_escape/start',
             'reverse_speed_mps': -0.05,
-            'max_reverse_distance_m': 0.20,
-            # AUTOMATIC_SAFE_SHELF_ESCAPE_LAUNCH
+            'max_reverse_distance_m': 0.12,
+            'max_total_reverse_distance_m': 0.30,
+            'front_release_clearance_m': 0.35,
+            'dead_front_confirmation_freshness_wall_sec': 5.0,
+            'dead_front_sector_half_angle_deg': 12.0,
+            'dead_front_maximum_clearance_m': 0.18,
+            'dead_front_minimum_valid_beams': 3,
             'automatic_mode_enabled': True,
             'front_sector_half_angle_deg': 70.0,
             'rear_sector_half_angle_deg': 60.0,
@@ -2511,11 +3232,13 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
+            'robot_id': 'robot_2',
+            'ground_truth_topic':
+                '/omokai/robot_2/ground_truth_pose',
             'scan_topic': '/omokai_tb3_rgbd1/scan',
             'odom_topic': '/omokai_tb3_rgbd1/odom',
             'localization_state_topic':
                 '/omokai/robot_2/localization/state',
-            # PHYSICAL_STABILITY_READY_TOPICS_V1
             'navigation_status_topic':
                 '/omokai/navigation/robot_2/status',
             'physical_stability_ready_topic':
@@ -2529,8 +3252,13 @@ def generate_launch_description():
             'start_service':
                 '/omokai/robot_2/shelf_escape/start',
             'reverse_speed_mps': -0.05,
-            'max_reverse_distance_m': 0.20,
-            # AUTOMATIC_SAFE_SHELF_ESCAPE_LAUNCH
+            'max_reverse_distance_m': 0.12,
+            'max_total_reverse_distance_m': 0.30,
+            'front_release_clearance_m': 0.35,
+            'dead_front_confirmation_freshness_wall_sec': 5.0,
+            'dead_front_sector_half_angle_deg': 12.0,
+            'dead_front_maximum_clearance_m': 0.18,
+            'dead_front_minimum_valid_beams': 3,
             'automatic_mode_enabled': True,
             'front_sector_half_angle_deg': 70.0,
             'rear_sector_half_angle_deg': 60.0,
@@ -2554,11 +3282,13 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
+            'robot_id': 'robot_3',
+            'ground_truth_topic':
+                '/omokai/robot_3/ground_truth_pose',
             'scan_topic': '/omokai_tb3_rgbd2/scan',
             'odom_topic': '/omokai_tb3_rgbd2/odom',
             'localization_state_topic':
                 '/omokai/robot_3/localization/state',
-            # PHYSICAL_STABILITY_READY_TOPICS_V1
             'navigation_status_topic':
                 '/omokai/navigation/robot_3/status',
             'physical_stability_ready_topic':
@@ -2572,8 +3302,13 @@ def generate_launch_description():
             'start_service':
                 '/omokai/robot_3/shelf_escape/start',
             'reverse_speed_mps': -0.05,
-            'max_reverse_distance_m': 0.20,
-            # AUTOMATIC_SAFE_SHELF_ESCAPE_LAUNCH
+            'max_reverse_distance_m': 0.12,
+            'max_total_reverse_distance_m': 0.30,
+            'front_release_clearance_m': 0.35,
+            'dead_front_confirmation_freshness_wall_sec': 5.0,
+            'dead_front_sector_half_angle_deg': 12.0,
+            'dead_front_maximum_clearance_m': 0.18,
+            'dead_front_minimum_valid_beams': 3,
             'automatic_mode_enabled': True,
             'front_sector_half_angle_deg': 70.0,
             'rear_sector_half_angle_deg': 60.0,
@@ -2590,12 +3325,157 @@ def generate_launch_description():
         respawn_delay=1.0,
     )
 
+    # V7.1 isolated formation control. Nav2 plugins and YAML stay unchanged.
+    # R2/R3 raw Nav2 Twist and standalone formation Twist meet only in an
+    # explicit source/status mux BEFORE the existing velocity smoother,
+    # collision monitor, recovery gate and MotionLock chain.
+    # SELECTED-LEADER STAGE 2C
+    #
+    # R1 follower uses only the isolated /robot_1_formation ControllerServer.
+    # Its command path remains deliberately DEAD in Stage 2C.
+    formation_follower_robot_1 = Node(
+        package='omokai_formation_control', executable='formation_follower',
+        name='formation_follower_robot_1', output='screen',
+        parameters=[{
+            'robot_id': 'robot_1',
+            'target_topic': '/omokai/fleet/formation/robot_1/target',
+            'owner_topic': '/omokai/fleet/formation/robot_1/owner',
+            'odom_topic': '/odom',
+            'follow_path_action': '/robot_1_formation/follow_path',
+            'nav2_raw_command_topic':
+                '/omokai/robot_1/formation_isolated/cmd_vel_dead',
+            'command_topic':
+                '/omokai/robot_1/formation/cmd_vel_raw',
+            'physical_command_topic': '/robot_1/cmd_vel',
+            'selected_leader_topic':
+                '/omokai/fleet/formation/selected_leader',
+            'controller_for_robot_1': '',
+            'controller_for_robot_2': 'FormationControllerR2Leader',
+            'controller_for_robot_3': 'FormationControllerR3Leader',
+            'controller_id': '',
+            'goal_checker_id': 'FormationGoalChecker',
+            'progress_checker_id': 'FormationProgressChecker',
+        }],
+        respawn=True,
+        respawn_delay=1.0,
+    )
+
+    formation_follower_robot_2 = Node(
+        package='omokai_formation_control', executable='formation_follower',
+        name='formation_follower_robot_2', output='screen',
+        parameters=[{
+            'robot_id': 'robot_2',
+            'target_topic': '/omokai/fleet/formation/robot_2/target',
+            'owner_topic': '/omokai/fleet/formation/robot_2/owner',
+            'pose_topic': '/omokai_tb3_rgbd1/amcl_pose',
+            'odom_topic': '/omokai_tb3_rgbd1/odom',
+            'predecessor_odom_topic': '/odom',
+            'command_topic': '/omokai/robot_2/formation/cmd_vel_raw',
+            'selected_leader_topic':
+                '/omokai/fleet/formation/selected_leader',
+            'controller_for_robot_1': 'FormationController',
+            'controller_for_robot_2': '',
+            'controller_for_robot_3': 'FormationControllerR3Leader',
+            'controller_id': 'FormationController',
+            'goal_checker_id': 'FormationGoalChecker',
+            'progress_checker_id': 'FormationProgressChecker',
+            'control_hz': 30.0,
+        }], respawn=True, respawn_delay=1.0,
+    )
+
+    formation_follower_robot_3 = Node(
+        package='omokai_formation_control', executable='formation_follower',
+        name='formation_follower_robot_3', output='screen',
+        parameters=[{
+            'robot_id': 'robot_3',
+            'target_topic': '/omokai/fleet/formation/robot_3/target',
+            'owner_topic': '/omokai/fleet/formation/robot_3/owner',
+            'pose_topic': '/omokai_tb3_rgbd2/amcl_pose',
+            'odom_topic': '/omokai_tb3_rgbd2/odom',
+            'predecessor_odom_topic': '/odom',
+            'command_topic': '/omokai/robot_3/formation/cmd_vel_raw',
+            'selected_leader_topic':
+                '/omokai/fleet/formation/selected_leader',
+            'controller_for_robot_1': 'FormationController',
+            'controller_for_robot_2': 'FormationControllerR2Leader',
+            'controller_for_robot_3': '',
+            'controller_id': 'FormationController',
+            'goal_checker_id': 'FormationGoalChecker',
+            'progress_checker_id': 'FormationProgressChecker',
+            'control_hz': 30.0,
+        }], respawn=True, respawn_delay=1.0,
+    )
+    # SELECTED-LEADER STAGE 2E
+    #
+    # R1 now uses the same explicit NAV2/FORMATION source ownership
+    # boundary as R2/R3. Both sources enter BEFORE the existing
+    # velocity smoother, Collision Monitor, entry pace proxy,
+    # recovery gate and MotionLock chain.
+    #
+    # Coordinator still retains the R1-only leader safety lock.
+    formation_mux_robot_1 = Node(
+        package='omokai_formation_control',
+        executable='formation_cmd_status_mux',
+        name='formation_cmd_status_mux_robot_1',
+        output='screen',
+        parameters=[{
+            'robot_id': 'robot_1',
+            'nav2_input_topic': '/robot_1/cmd_vel_nav2_raw',
+            'formation_input_topic':
+                '/omokai/robot_1/formation/cmd_vel_raw',
+            'output_topic': '/robot_1/cmd_vel_nav',
+            'owner_topic':
+                '/omokai/fleet/formation/robot_1/owner',
+            'router_status_topic':
+                '/omokai/navigation/robot_1/router_status',
+            'canonical_status_topic':
+                '/omokai/navigation/robot_1/status',
+            'publish_rate_hz': 30.0,
+        }],
+        respawn=True,
+        respawn_delay=1.0,
+    )
+
+    formation_mux_robot_2 = Node(
+        package='omokai_formation_control', executable='formation_cmd_status_mux',
+        name='formation_cmd_status_mux_robot_2', output='screen',
+        parameters=[{
+            'robot_id': 'robot_2',
+            'nav2_input_topic': '/omokai_tb3_rgbd1/cmd_vel_nav2_raw',
+            'formation_input_topic': '/omokai/robot_2/formation/cmd_vel_raw',
+            'output_topic': '/omokai_tb3_rgbd1/cmd_vel_nav',
+            'owner_topic': '/omokai/fleet/formation/robot_2/owner',
+            'router_status_topic': '/omokai/navigation/robot_2/router_status',
+            'canonical_status_topic': '/omokai/navigation/robot_2/status',
+            'publish_rate_hz': 30.0,
+        }], respawn=True, respawn_delay=1.0,
+    )
+    formation_mux_robot_3 = Node(
+        package='omokai_formation_control', executable='formation_cmd_status_mux',
+        name='formation_cmd_status_mux_robot_3', output='screen',
+        parameters=[{
+            'robot_id': 'robot_3',
+            'nav2_input_topic': '/omokai_tb3_rgbd2/cmd_vel_nav2_raw',
+            'formation_input_topic': '/omokai/robot_3/formation/cmd_vel_raw',
+            'output_topic': '/omokai_tb3_rgbd2/cmd_vel_nav',
+            'owner_topic': '/omokai/fleet/formation/robot_3/owner',
+            'router_status_topic': '/omokai/navigation/robot_3/router_status',
+            'canonical_status_topic': '/omokai/navigation/robot_3/status',
+            'publish_rate_hz': 30.0,
+        }], respawn=True, respawn_delay=1.0,
+    )
+
     multi_robot_nav2_goal_router = Node(
         package='omokai_navigation',
         executable='multi_robot_nav2_goal_router',
         name='multi_robot_nav2_goal_router',
         output='screen',
         emulate_tty=True,
+        remappings=[
+            ('/omokai/navigation/robot_1/status', '/omokai/navigation/robot_1/router_status'),
+            ('/omokai/navigation/robot_2/status', '/omokai/navigation/robot_2/router_status'),
+            ('/omokai/navigation/robot_3/status', '/omokai/navigation/robot_3/router_status'),
+        ],
         parameters=[
             {
                 'use_sim_time': True,
@@ -2620,10 +3500,30 @@ def generate_launch_description():
                 # front-action distance/ETA feedback is specifically needed.
                 'receive_backend_feedback': False,
 
+                # SAFE_RELEASE_V4_HYBRID_RESTORE
+                # Restore the previous physical readiness handoff while
+                # keeping the removed synchronized cohort disabled.
+                'physical_recovery_enabled': True,
+                'synchronized_recovery_enabled': False,
+
+                # V3_3_3_SHELF_ESCAPE_TRIAL_RESTORE
                 'auto_shelf_escape_enabled': True,
-                'auto_shelf_escape_max_attempts': 3,
+                'auto_shelf_escape_max_attempts': 1,
                 'auto_shelf_escape_timeout_wall_sec': 30.0,
                 'auto_shelf_escape_clear_timeout_wall_sec': 2.0,
+
+                # APPROVED_C5_C6_IMMEDIATE_DEAD_FRONT_OWNERSHIP
+                'blocked_motion_trigger_enabled': True,
+                'blocked_motion_front_clearance_m': 0.18,
+                'blocked_motion_confirmation_wall_sec': 0.25,
+                'blocked_motion_front_sector_half_angle_deg': 12.0,
+                'blocked_motion_min_valid_front_beams': 3,
+                'dead_front_rearm_clearance_m': 0.35,
+
+                # Preserve the healthy current scan/map alignment after the
+                # bounded reverse.  Use no-spin GT alignment only as fallback.
+                'post_escape_alignment_enabled': False,
+                'post_escape_preserve_existing_alignment_wait_wall_sec': 2.0,
             },
         ],
         respawn=True,
@@ -2729,12 +3629,21 @@ def generate_launch_description():
         parameters=[
             {'use_sim_time': True},
         ],
+        # OMOKAI_RVIZ_STALE_TF_DROP_FIX_V1
+        # Live displays keep only the newest sample in the RViz config.
+        # The node-specific WARN level hides only RViz's unavoidable
+        # one-frame INFO notice while a TF chain is being reinitialized.
         arguments=[
             '-d',
             rviz_config,
+            '--ros-args',
+            '--log-level',
+            'rviz2_multirobot_nav2:=warn',
         ],
         # Visualization only. Multi-robot goal selection is
         # handled by the agent navigation manager.
+        respawn=True,
+        respawn_delay=2.0,
     )
 
     # ============================================================
@@ -2742,8 +3651,8 @@ def generate_launch_description():
     #
     # Independent ROS nodes start immediately and safely wait for their
     # inputs. The original robot is verified before either clone spawns.
-    # RViz starts only after all Nav2 action servers are ready. Fixed
-    # startup delays are replaced by process/topic/service/TF gates.
+    # RViz starts only after all Nav2 action servers are ready. No
+    # complete-runtime background polling process is launched.
     # ============================================================
 
     spawn_robot_3_after_robot_2 = RegisterEventHandler(
@@ -2822,49 +3731,131 @@ def generate_launch_description():
         )
     )
 
-    start_amcl_managers_after_services = RegisterEventHandler(
+    start_robot_1_amcl_manager_after_services = RegisterEventHandler(
         OnProcessExit(
             target_action=wait_for_amcl_services,
             on_exit=[
                 robot_1_localization_lifecycle_manager,
-                robot_2_localization_lifecycle_manager,
-                robot_3_localization_lifecycle_manager,
-
-                # This process waits for all three AMCL nodes to become
-                # active, so it is safe to start immediately with managers.
                 TimerAction(
                     period=0.10,
                     actions=[
-                        initial_pose_bootstrap,
+                        robot_1_amcl_active_gate,
                     ],
                 ),
             ],
         )
     )
 
-    start_localization_check_after_initial_pose = RegisterEventHandler(
+    start_robot_2_amcl_manager_after_robot_1 = RegisterEventHandler(
         OnProcessExit(
-            target_action=initial_pose_bootstrap,
+            target_action=robot_1_amcl_active_gate,
             on_exit=[
-                wait_for_localization_ready,
+                robot_2_localization_lifecycle_manager,
+                TimerAction(
+                    period=0.10,
+                    actions=[
+                        robot_2_amcl_active_gate,
+                    ],
+                ),
             ],
         )
     )
 
-    # Start complete Nav2 stacks one at a time. This is event-driven rather
-    # than delay-driven: the next stack starts immediately when the previous
-    # stack has reached ACTIVE and both costmap publishers exist.
-    #
-    # This avoids simultaneous lifecycle configure calls competing under
-    # Gazebo/MPPI load, which previously left robot 3 stuck while configuring
-    # smoother_server.
-    start_robot_1_nav2_after_localization = RegisterEventHandler(
+    start_robot_3_amcl_manager_after_robot_2 = RegisterEventHandler(
         OnProcessExit(
-            target_action=wait_for_localization_ready,
+            target_action=robot_2_amcl_active_gate,
             on_exit=[
-                *robot_1_nav2,
+                robot_3_localization_lifecycle_manager,
                 TimerAction(
                     period=0.10,
+                    actions=[
+                        robot_3_amcl_active_gate,
+                    ],
+                ),
+            ],
+        )
+    )
+
+    start_initial_pose_after_robot_3_amcl = RegisterEventHandler(
+        OnProcessExit(
+            target_action=robot_3_amcl_active_gate,
+            on_exit=[
+                initial_pose_bootstrap,
+            ],
+        )
+    )
+
+    # Start localization ownership before Nav2. This keeps the expensive
+    # startup GT + LaserScan alignment out of the fully loaded MPPI runtime and
+    # guarantees that all three robots are accepted before navigation starts.
+    start_localization_owners_after_amcl_seed = RegisterEventHandler(
+        OnProcessExit(
+            target_action=initial_pose_bootstrap,
+            on_exit=[
+                robot_1_localization_supervisor,
+                robot_2_localization_supervisor,
+                robot_3_localization_supervisor,
+                physical_stability_supervisor,
+
+                TimerAction(
+                    period=0.75,
+                    actions=[
+                        initial_gt_alignment_bootstrap,
+                    ],
+                ),
+            ],
+        )
+    )
+
+    # V3_3_1_LOCALIZATION_BOOTSTRAP_SUCCESS_GATE
+    #
+    # OnProcessExit fires for both successful and failed child processes.
+    # Continue into Nav2 only after an exit code of zero. Any bootstrap
+    # exception shuts down the launch instead of falsely releasing downstream
+    # navigation startup.
+    def localization_bootstrap_exit_actions(event, _context):
+        if event.returncode != 0:
+            return [
+                # V3_3_2_JAZZY_COMPATIBLE_FATAL_SHUTDOWN
+                #
+                # Use the Shutdown event directly. Launch reports this reason
+                # and downstream Nav2 remains blocked.
+                EmitEvent(
+                    event=Shutdown(
+                        reason=(
+                            '[LOCALIZATION BOOTSTRAP FATAL] '
+                            'three_robot_localization_bootstrap exited with '
+                            f'code {event.returncode}; refusing to start '
+                            'Nav2 without all robots ready.'
+                        )
+                    )
+                ),
+            ]
+
+        return [
+            *stagger_nodes(robot_1_nav2['servers']),
+            TimerAction(
+                period=0.10,
+                actions=[
+                    robot_1_nav2_services_ready,
+                ],
+            ),
+        ]
+
+    start_robot_1_nav2_servers_after_localization = RegisterEventHandler(
+        OnProcessExit(
+            target_action=initial_gt_alignment_bootstrap,
+            on_exit=localization_bootstrap_exit_actions,
+        )
+    )
+
+    start_robot_1_nav2_manager_after_services = RegisterEventHandler(
+        OnProcessExit(
+            target_action=robot_1_nav2_services_ready,
+            on_exit=[
+                robot_1_nav2['lifecycle_manager'],
+                TimerAction(
+                    period=0.75,
                     actions=[
                         robot_1_nav2_ready,
                     ],
@@ -2873,13 +3864,28 @@ def generate_launch_description():
         )
     )
 
-    start_robot_2_nav2_after_robot_1 = RegisterEventHandler(
+    start_robot_2_nav2_servers_after_robot_1 = RegisterEventHandler(
         OnProcessExit(
             target_action=robot_1_nav2_ready,
             on_exit=[
-                *robot_2_nav2,
+                *stagger_nodes(robot_2_nav2['servers']),
                 TimerAction(
                     period=0.10,
+                    actions=[
+                        robot_2_nav2_services_ready,
+                    ],
+                ),
+            ],
+        )
+    )
+
+    start_robot_2_nav2_manager_after_services = RegisterEventHandler(
+        OnProcessExit(
+            target_action=robot_2_nav2_services_ready,
+            on_exit=[
+                robot_2_nav2['lifecycle_manager'],
+                TimerAction(
+                    period=0.75,
                     actions=[
                         robot_2_nav2_ready,
                     ],
@@ -2888,13 +3894,28 @@ def generate_launch_description():
         )
     )
 
-    start_robot_3_nav2_after_robot_2 = RegisterEventHandler(
+    start_robot_3_nav2_servers_after_robot_2 = RegisterEventHandler(
         OnProcessExit(
             target_action=robot_2_nav2_ready,
             on_exit=[
-                *robot_3_nav2,
+                *stagger_nodes(robot_3_nav2['servers']),
                 TimerAction(
                     period=0.10,
+                    actions=[
+                        robot_3_nav2_services_ready,
+                    ],
+                ),
+            ],
+        )
+    )
+
+    start_robot_3_nav2_manager_after_services = RegisterEventHandler(
+        OnProcessExit(
+            target_action=robot_3_nav2_services_ready,
+            on_exit=[
+                robot_3_nav2['lifecycle_manager'],
+                TimerAction(
+                    period=0.75,
                     actions=[
                         robot_3_nav2_ready,
                     ],
@@ -2903,14 +3924,31 @@ def generate_launch_description():
         )
     )
 
-    start_human_nav2_after_robot_3 = RegisterEventHandler(
+    start_human_nav2_servers_after_robot_3 = RegisterEventHandler(
         OnProcessExit(
             target_action=robot_3_nav2_ready,
             on_exit=[
-                *human_nav2['servers'],
-                human_nav2['lifecycle_manager'],
+                *stagger_nodes(
+                    human_nav2['servers'],
+                    step_sec=0.30,
+                ),
                 TimerAction(
                     period=0.10,
+                    actions=[
+                        human_nav2_services_ready,
+                    ],
+                ),
+            ],
+        )
+    )
+
+    start_human_nav2_manager_after_services = RegisterEventHandler(
+        OnProcessExit(
+            target_action=human_nav2_services_ready,
+            on_exit=[
+                human_nav2['lifecycle_manager'],
+                TimerAction(
+                    period=0.75,
                     actions=[
                         human_nav2_ready,
                     ],
@@ -2923,9 +3961,26 @@ def generate_launch_description():
         OnProcessExit(
             target_action=human_nav2_ready,
             on_exit=[
+                robot_2_entry_pace_proxy,
+                robot_3_entry_pace_proxy,
                 recovery_cmd_vel_gate_robot_1,
                 recovery_cmd_vel_gate_robot_2,
                 recovery_cmd_vel_gate_robot_3,
+
+                # Stage-1 V3 isolated R1 formation server.
+                robot_1_formation_controller_server,
+                TimerAction(
+                    period=0.75,
+                    actions=[
+                        robot_1_formation_lifecycle_manager,
+                    ],
+                ),
+                formation_mux_robot_1,
+                formation_mux_robot_2,
+                formation_mux_robot_3,
+                formation_follower_robot_1,
+                formation_follower_robot_2,
+                formation_follower_robot_3,
                 shelf_escape_robot_1,
                 shelf_escape_robot_2,
                 shelf_escape_robot_3,
@@ -2933,7 +3988,7 @@ def generate_launch_description():
                 human_nav2['goal_bridge'],
 
                 TimerAction(
-                    period=0.10,
+                    period=0.25,
                     actions=[
                         wait_for_nav2_actions,
                     ],
@@ -2942,50 +3997,63 @@ def generate_launch_description():
         )
     )
 
-    start_supervisors_after_nav2 = RegisterEventHandler(
+    # V3_3_ROUTE_RUNTIME_START
+    #
+    # The action-ready process already proves that every required Nav2 action
+    # server exists. Start the route manager directly. Do not start any
+    # background ros2 CLI topic/node/action polling process.
+    start_route_manager_after_nav2_actions = RegisterEventHandler(
         OnProcessExit(
             target_action=wait_for_nav2_actions,
             on_exit=[
-                robot_1_localization_supervisor,
-                robot_2_localization_supervisor,
-                robot_3_localization_supervisor,
-
-                # PHYSICAL_STABILITY_SUPERVISOR_START_V1
-                physical_stability_supervisor,
-
-                # MULTI_ROBOT_ROUTE_MANAGER_PHASE1_V1_START
-                # wait_for_nav2_actions guarantees that the shared front
-                # router action is available before this manager starts.
                 multi_robot_route_manager,
+            ],
+        )
+    )
 
-                # The bootstrap itself waits for supervisor services and
-                # triggers all three robots in parallel.
+    # RVIZ_VISUALIZATION_START_V3_3
+    #
+    # Do not load RViz during AMCL seeding, trusted GT + LaserScan alignment,
+    # or serial Nav2 lifecycle activation. Open it only after every required
+    # Nav2 action server is available and the one-shot action gate has exited.
+    start_rviz_after_nav2_actions = RegisterEventHandler(
+        OnProcessExit(
+            target_action=wait_for_nav2_actions,
+            on_exit=[
                 TimerAction(
-                    period=0.25,
+                    period=1.50,
                     actions=[
-                        initial_gt_alignment_bootstrap,
+                        rviz,
                     ],
                 ),
             ],
         )
     )
 
-    # Open RViz only after lifecycle ACTIVE checks, costmap publisher checks,
-    # and action-server checks have all passed.
-    start_rviz_after_nav2_ready = RegisterEventHandler(
+
+    # FLEET_FOUNDATION_START_AFTER_GT_BOOTSTRAP_V6_10_1
+    start_fleet_after_initial_gt_alignment = RegisterEventHandler(
         OnProcessExit(
-            target_action=wait_for_nav2_actions,
+            target_action=initial_gt_alignment_bootstrap,
             on_exit=[
-                rviz,
+                TimerAction(
+                    period=0.75,
+                    actions=[
+                        fleet_foundation,
+                    ],
+                ),
             ],
         )
     )
 
-
     return LaunchDescription([
-        # This must be processed before the included launch creates
+        predictive_formation_entry_manager,
+        robot_1_entry_pace_proxy,
+        start_fleet_after_initial_gt_alignment,
+        # These must be processed before the included launch creates
         # the Gazebo server process.
         set_motion_lock_plugin_path,
+        set_clone_resource_path,
 
         single_robot_bookstore_base,
 
@@ -3004,15 +4072,22 @@ def generate_launch_description():
         start_robot_readiness_after_robot_3,
         start_world_dependents_after_gazebo,
         start_amcl_after_prerequisites,
-        start_amcl_managers_after_services,
-        start_localization_check_after_initial_pose,
-        start_robot_1_nav2_after_localization,
-        start_robot_2_nav2_after_robot_1,
-        start_robot_3_nav2_after_robot_2,
-        start_human_nav2_after_robot_3,
+        start_robot_1_amcl_manager_after_services,
+        start_robot_2_amcl_manager_after_robot_1,
+        start_robot_3_amcl_manager_after_robot_2,
+        start_initial_pose_after_robot_3_amcl,
+        start_localization_owners_after_amcl_seed,
+        start_robot_1_nav2_servers_after_localization,
+        start_robot_1_nav2_manager_after_services,
+        start_robot_2_nav2_servers_after_robot_1,
+        start_robot_2_nav2_manager_after_services,
+        start_robot_3_nav2_servers_after_robot_2,
+        start_robot_3_nav2_manager_after_services,
+        start_human_nav2_servers_after_robot_3,
+        start_human_nav2_manager_after_services,
         start_runtime_nodes_after_human_nav2,
-        start_supervisors_after_nav2,
-        start_rviz_after_nav2_ready,
+        start_route_manager_after_nav2_actions,
+        start_rviz_after_nav2_actions,
 
         TimerAction(
             period=0.50,

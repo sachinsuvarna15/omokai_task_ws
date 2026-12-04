@@ -135,7 +135,7 @@ public:
     this->configured = true;
 
     std::cout
-      << "[OmokaiMotionLock] Started SAFE_RELEASE_V4"
+      << "[OmokaiMotionLock] Started POST_GOAL_GATE_ONLY_V1"
       << " | robot=" << this->robotId
       << " | model=" << this->modelName
       << " | nav=" << this->navigationStatusTopic
@@ -306,6 +306,16 @@ public:
     // -----------------------------------------------------------------
     bool applyLock = false;
 
+    const bool pauseLifecycleUsesVelocityGateOnly =
+      PauseLifecycleUsesVelocityGateOnly(navigationStatus);
+
+    const bool postGoalLifecycleUsesVelocityGateOnly =
+      PostGoalLifecycleUsesVelocityGateOnly(navigationStatus);
+
+    const bool velocityGateOnlyState =
+      pauseLifecycleUsesVelocityGateOnly
+      || postGoalLifecycleUsesVelocityGateOnly;
+
     if (PhysicalRecoveryNeedsPoseControl(physicalState)) {
       // The upright-reset supervisor owns Gazebo pose during these states.
       applyLock = false;
@@ -318,12 +328,50 @@ public:
       const bool physicalAllowsMotion =
         PhysicalStateAllowsMotion(physicalState);
 
-      applyLock =
-        !navigationAllowsMotion
-        || !physicalAllowsMotion;
+      // Fleet pause / resume is already physically stopped by the existing
+      // recovery_cmd_vel_gate, which continuously publishes zero velocity.
+      // Do not add WorldPoseCmd during this lifecycle. Repeatedly teleporting
+      // the root model while wheel and contact physics continue is the source
+      // of the long-hold release discontinuity seen on Robot 1.
+      //
+      // If physical stability becomes unsafe, this bypass is not used and the
+      // existing safety ownership remains unchanged.
+      if (velocityGateOnlyState && physicalAllowsMotion) {
+        applyLock = false;
+      }
+      else
+      {
+        applyLock =
+          !navigationAllowsMotion
+          || !physicalAllowsMotion;
+      }
     }
 
     const bool wasLocked = this->lockApplied;
+
+    if (
+      velocityGateOnlyState
+      && PhysicalStateAllowsMotion(physicalState)
+      && navigationStatus != this->lastPauseBypassNavigationStatus)
+    {
+      std::cout
+        << "[OmokaiMotionLock] "
+        << (
+          pauseLifecycleUsesVelocityGateOnly
+          ? "PAUSE GATE-ONLY PHYSICS"
+          : "POST-GOAL GATE-ONLY PHYSICS")
+        << " | robot=" << this->robotId
+        << " | navigation=" << navigationStatus
+        << " | physical=" << physicalState
+        << " | WorldPoseCmd=DISABLED"
+        << " | stop_owner=recovery_cmd_vel_gate"
+        << std::endl;
+
+      this->lastPauseBypassNavigationStatus = navigationStatus;
+    }
+    else if (!velocityGateOnlyState) {
+      this->lastPauseBypassNavigationStatus.clear();
+    }
 
     if (applyLock) {
       if (!this->heldPoseValid) {
@@ -470,6 +518,44 @@ private:
   }
 
 
+  static bool PauseLifecycleUsesVelocityGateOnly(
+    const std::string & state)
+  {
+    // These states belong to the preserved-front Fleet pause lifecycle.
+    // recovery_cmd_vel_gate owns the stop by publishing zero velocity, while
+    // Gazebo contact physics remains free.
+    static const std::unordered_set<std::string> velocityGateOnlyStates
+    {
+      "PAUSING",
+      "PAUSED",
+      "RESUME_WAIT",
+      "RESUMING",
+    };
+
+    return velocityGateOnlyStates.find(state)
+      != velocityGateOnlyStates.end();
+  }
+
+
+  static bool PostGoalLifecycleUsesVelocityGateOnly(
+    const std::string & state)
+  {
+    // Finalization and terminal navigation states are already held at zero by
+    // recovery_cmd_vel_gate. Repeated WorldPoseCmd writes in REPLACING / REACHED
+    // can separate Gazebo contact pose from wheel odometry and AMCL map->odom.
+    // Keep contact physics natural and let the velocity gate own the stop.
+    static const std::unordered_set<std::string> velocityGateOnlyStates
+    {
+      "REPLACING",
+      "REACHED",
+      "CANCELED",
+    };
+
+    return velocityGateOnlyStates.find(state)
+      != velocityGateOnlyStates.end();
+  }
+
+
   static bool PhysicalStateAllowsMotion(
     const std::string & state)
   {
@@ -565,6 +651,7 @@ private:
     this->heldPoseValid = false;
     this->poseCommandOwned = false;
     this->lockApplied = false;
+    this->lastPauseBypassNavigationStatus.clear();
     this->lastPublishedLockState = false;
     this->lastPublishSimSeconds = -1.0;
   }
@@ -663,6 +750,7 @@ private:
   gz::math::Pose3d heldPose;
 
   bool lockApplied{false};
+  std::string lastPauseBypassNavigationStatus;
   bool lastPublishedLockState{false};
   double lastPublishSimSeconds{-1.0};
 };

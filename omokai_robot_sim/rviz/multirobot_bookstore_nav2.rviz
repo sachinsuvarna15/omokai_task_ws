@@ -1,4 +1,9 @@
+# OMOKAI_RVIZ_FRESH_SAMPLE_ONLY_V3
+# OMOKAI_RVIZ_FRESH_SAMPLE_ONLY_V1
+# OMOKAI_RVIZ_FRESH_SAMPLE_ONLY_V1_3
 Panels:
+  - Class: omokai_rviz_plugins/FleetManagerPanel
+    Name: Fleet Manager
   - Class: rviz_common/Displays
     Help Height: 0
     Name: Displays
@@ -59,7 +64,7 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /map
       Update Topic:
-        Depth: 10
+        Depth: 1
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
@@ -152,9 +157,9 @@ Visualization Manager:
           Size (m): 0.009999999776482582
           Style: Points
           Topic:
-            Depth: 5
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Best Effort
             Value: /scan
@@ -189,9 +194,9 @@ Visualization Manager:
           Shaft Radius: 0.03500000014901161
           Shape: Arrow
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /robot_1/amcl_pose
@@ -210,9 +215,9 @@ Visualization Manager:
           Shaft Radius: 0.009999999776482582
           Shape: Arrow (Flat)
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /robot_1/particle_cloud
@@ -238,9 +243,9 @@ Visualization Manager:
           Shaft Diameter: 0.03999999910593033
           Shaft Length: 0.11999999731779099
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /robot_1/plan
@@ -266,9 +271,9 @@ Visualization Manager:
           Shaft Diameter: 0.03999999910593033
           Shaft Length: 0.11999999731779099
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /robot_1/local_plan
@@ -289,7 +294,7 @@ Visualization Manager:
             Reliability Policy: Reliable
             Value: /robot_1/global_costmap/costmap
           Update Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
@@ -312,7 +317,7 @@ Visualization Manager:
             Reliability Policy: Reliable
             Value: /robot_1/local_costmap/costmap
           Update Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
@@ -407,9 +412,9 @@ Visualization Manager:
           Size (m): 0.009999999776482582
           Style: Points
           Topic:
-            Depth: 5
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Best Effort
             Value: /omokai_tb3_rgbd1/scan
@@ -444,9 +449,9 @@ Visualization Manager:
           Shaft Radius: 0.03500000014901161
           Shape: Arrow
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd1/amcl_pose
@@ -465,9 +470,9 @@ Visualization Manager:
           Shaft Radius: 0.009999999776482582
           Shape: Arrow (Flat)
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd1/particle_cloud
@@ -493,9 +498,9 @@ Visualization Manager:
           Shaft Diameter: 0.03999999910593033
           Shaft Length: 0.11999999731779099
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd1/plan
@@ -521,9 +526,9 @@ Visualization Manager:
           Shaft Diameter: 0.03999999910593033
           Shaft Length: 0.11999999731779099
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd1/local_plan
@@ -544,7 +549,7 @@ Visualization Manager:
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd1/global_costmap/costmap
           Update Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
@@ -567,7 +572,7 @@ Visualization Manager:
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd1/local_costmap/costmap
           Update Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
@@ -662,9 +667,9 @@ Visualization Manager:
           Size (m): 0.009999999776482582
           Style: Points
           Topic:
-            Depth: 5
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Best Effort
             Value: /omokai_tb3_rgbd2/scan
@@ -699,9 +704,9 @@ Visualization Manager:
           Shaft Radius: 0.03500000014901161
           Shape: Arrow
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd2/amcl_pose
@@ -720,9 +725,9 @@ Visualization Manager:
           Shaft Radius: 0.009999999776482582
           Shape: Arrow (Flat)
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd2/particle_cloud
@@ -748,9 +753,9 @@ Visualization Manager:
           Shaft Diameter: 0.03999999910593033
           Shaft Length: 0.11999999731779099
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd2/plan
@@ -776,9 +781,9 @@ Visualization Manager:
           Shaft Diameter: 0.03999999910593033
           Shaft Length: 0.11999999731779099
           Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
-            Filter size: 10
+            Filter size: 1
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd2/local_plan
@@ -799,7 +804,7 @@ Visualization Manager:
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd2/global_costmap/costmap
           Update Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
@@ -822,7 +827,7 @@ Visualization Manager:
             Reliability Policy: Reliable
             Value: /omokai_tb3_rgbd2/local_costmap/costmap
           Update Topic:
-            Depth: 10
+            Depth: 1
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
@@ -848,14 +853,14 @@ Visualization Manager:
     - Class: rviz_default_plugins/PublishPoint
       Single click: true
       Topic:
-        Depth: 10
+        Depth: 1
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /clicked_point
     - Class: rviz_default_plugins/SetGoal
       Topic:
-        Depth: 5
+        Depth: 1
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable

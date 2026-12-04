@@ -1,0 +1,9 @@
+string mission_id
+string mode
+string formation
+string detail
+---
+bool success
+string active_mode
+string active_formation
+string message

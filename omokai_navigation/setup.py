@@ -34,6 +34,8 @@ setup(
             'recovery_cmd_vel_gate = omokai_navigation.recovery_cmd_vel_gate:main',
             'multi_robot_physical_stability_supervisor = omokai_navigation.multi_robot_physical_stability_supervisor:main',
             'safe_shelf_escape = omokai_navigation.safe_shelf_escape:main',
+            # DEAD_FRONT_DYNAMIC_OBSTACLE_ESCAPE_V1
+            'dead_front_dynamic_obstacle_supervisor = omokai_navigation.dead_front_dynamic_obstacle_supervisor:main',
             'multi_robot_ground_truth_pose_publisher = omokai_navigation.multi_robot_ground_truth_pose_publisher:main',
             'robot_direct_nav_manager = omokai_navigation.robot_direct_nav_manager:main',
         	'human_marker_publisher = omokai_navigation.human_marker_publisher:main',

@@ -15,7 +15,10 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 
 find_package(nav2_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
+find_package(omokai_fleet_interfaces REQUIRED)
 
 find_package(rviz_common REQUIRED)
 find_package(rviz_default_plugins REQUIRED)
@@ -27,9 +30,11 @@ add_library(
   SHARED
 
   src/robot_selector_panel.cpp
+  src/fleet_manager_panel.cpp
   src/multi_robot_nav2_goal_tool.cpp
 
   include/omokai_rviz_plugins/robot_selector_panel.hpp
+  include/omokai_rviz_plugins/fleet_manager_panel.hpp
   include/omokai_rviz_plugins/multi_robot_nav2_goal_tool.hpp
 )
 
@@ -50,7 +55,10 @@ ament_target_dependencies(
   rclcpp_action
 
   nav2_msgs
+  geometry_msgs
   std_msgs
+  std_srvs
+  omokai_fleet_interfaces
 
   rviz_common
   rviz_default_plugins
@@ -98,9 +106,14 @@ ament_export_dependencies(
   rclcpp
   rclcpp_action
   nav2_msgs
+  geometry_msgs
   std_msgs
+  std_srvs
+  omokai_fleet_interfaces
   rviz_common
   rviz_default_plugins
 )
 
 ament_package()
+
+# OMOKAI_FLEET_RVIZ_NAV2_GOAL_V1_3

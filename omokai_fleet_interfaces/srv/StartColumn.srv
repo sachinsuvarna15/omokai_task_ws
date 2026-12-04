@@ -1,0 +1,8 @@
+string mission_id
+string leader_robot
+geometry_msgs/PoseStamped leader_goal
+float32 spacing_m
+---
+bool accepted
+string phase
+string message

@@ -62,6 +62,24 @@ void MultiRobotNav2GoalTool::onInitialize()
       &MultiRobotNav2GoalTool::selectedRobotCallback,
       this,
       std::placeholders::_1));
+
+  // OMOKAI_FLEET_RVIZ_NAV2_GOAL_V1_3
+  // Fleet Manager arms the next RViz Nav2 Goal through this retained mode
+  // topic.  When armed, the pose is published to Fleet Manager instead of
+  // being sent as an individual robot NavigateToPose goal.
+  fleet_goal_mode_subscription_ =
+    node_->create_subscription<std_msgs::msg::String>(
+    "/omokai/fleet/rviz_goal_mode",
+    retained_qos,
+    std::bind(
+      &MultiRobotNav2GoalTool::fleetGoalModeCallback,
+      this,
+      std::placeholders::_1));
+
+  fleet_rviz_goal_publisher_ =
+    node_->create_publisher<geometry_msgs::msg::PoseStamped>(
+    "/omokai/fleet/rviz_goal",
+    rclcpp::QoS(10).reliable());
 }
 
 
@@ -73,6 +91,14 @@ void MultiRobotNav2GoalTool::selectedRobotCallback(
   if (!message->data.empty()) {
     selected_robot_ = message->data;
   }
+}
+
+
+void MultiRobotNav2GoalTool::fleetGoalModeCallback(
+  const std_msgs::msg::String::SharedPtr message)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  fleet_goal_mode_ = message->data.empty() ? "IDLE" : message->data;
 }
 
 
@@ -93,7 +119,57 @@ void MultiRobotNav2GoalTool::onPoseSet(
   double y,
   double theta)
 {
-  if (!node_ || !action_client_) {
+  if (!node_) {
+    return;
+  }
+
+  std::string fleet_mode;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    fleet_mode = fleet_goal_mode_;
+
+    // Consume an armed Fleet click locally immediately. Fleet Manager also
+    // publishes IDLE/ACTIVE after it receives the pose.  This prevents a
+    // double-click from producing two Fleet start requests.
+    if (fleet_mode.rfind("ARMED|", 0) == 0) {
+      fleet_goal_mode_ = "PENDING";
+    }
+  }
+
+  if (fleet_mode.rfind("ARMED|", 0) == 0) {
+    if (!fleet_rviz_goal_publisher_) {
+      RCLCPP_ERROR(
+        node_->get_logger(),
+        "Fleet Nav2 Goal capture is armed, but the Fleet goal publisher is unavailable.");
+      return;
+    }
+
+    geometry_msgs::msg::PoseStamped fleet_goal;
+    fleet_goal.header.frame_id = context_->getFixedFrame().toStdString();
+    fleet_goal.header.stamp = node_->now();
+    fleet_goal.pose.position.x = x;
+    fleet_goal.pose.position.y = y;
+    fleet_goal.pose.position.z = 0.0;
+    fleet_goal.pose.orientation.x = 0.0;
+    fleet_goal.pose.orientation.y = 0.0;
+    fleet_goal.pose.orientation.z = std::sin(theta / 2.0);
+    fleet_goal.pose.orientation.w = std::cos(theta / 2.0);
+
+    fleet_rviz_goal_publisher_->publish(fleet_goal);
+    RCLCPP_INFO(
+      node_->get_logger(),
+      "RViz Nav2 Goal captured for Fleet Manager; individual robot goal was not sent.");
+    return;
+  }
+
+  if (fleet_mode == "ACTIVE" || fleet_mode == "PENDING") {
+    RCLCPP_WARN(
+      node_->get_logger(),
+      "Fleet goal ownership is active/pending. Individual RViz Nav2 Goal is blocked until the Fleet mission is stopped, completed, or the pending Fleet start is rejected.");
+    return;
+  }
+
+  if (!action_client_) {
     return;
   }
 
