@@ -1,0 +1,34 @@
+# ROS 2 generated files
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+
+# Backups
+backups/
+.omokai_backups/
+.v7_1_backup_*/
+fleet_phase1_backup_*/
+
+# ROS bags
+rosbag2_*/
+
+# Logs and temporary files
+*.log
+*.bak
+*.swp
+
+# Generated files
+frames_*.gv
+frames_*.pdf

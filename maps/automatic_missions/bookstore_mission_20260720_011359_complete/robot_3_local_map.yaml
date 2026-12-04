@@ -1,0 +1,7 @@
+image: robot_3_local_map.pgm
+mode: trinary
+resolution: 0.050000001
+origin: [-0.519331148, -4.526491255, 0.000000000]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.25
