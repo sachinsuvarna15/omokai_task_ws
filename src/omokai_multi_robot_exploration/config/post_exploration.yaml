@@ -1,0 +1,112 @@
+post_exploration_manager:
+  ros__parameters:
+    use_sim_time: true
+    enabled: true
+    auto_start: true
+    coordinator_status_topic: /multi_robot_exploration/status
+    coordinator_resume_topic: /multi_robot_exploration/resume
+    mapping_status_topic: /global_mapping/status
+    alignment_control_topic: /global_mapping/alignment_control
+    status_topic: /multi_robot_exploration/post_exploration/status
+    mission_complete_topic: /multi_robot_exploration/mission_complete
+    map_frame: map
+    poll_hz: 5.0
+    action_server_timeout_sec: 15.0
+    navigation_timeout_sec: 180.0
+    spin_timeout_sec: 45.0
+    dock_timeout_sec: 0.0
+    map_settle_sec: 4.0
+    continue_on_scan_failure: true
+    continue_on_dock_failure: false
+    zero_frontier_fallback_confirmations: 10
+    cancel_service_name: /omokai/slam/cancel
+    stop_and_dock_service_name: /omokai/slam/stop_and_dock
+    command_topic: /omokai/slam/command
+    mission_canceled_topic: /multi_robot_exploration/mission_canceled
+    cancel_navigation_timeout_sec: 8.0
+    save_partial_map_on_cancel: true
+    robot_names:
+    - robot_1
+    - omokai_tb3_rgbd1
+    - omokai_tb3_rgbd2
+    base_frames:
+    - base_footprint
+    - omokai_tb3_rgbd1/base_footprint
+    - omokai_tb3_rgbd2/base_footprint
+    navigate_actions:
+    - /robot_1/navigate_to_pose
+    - /omokai_tb3_rgbd1/navigate_to_pose
+    - /omokai_tb3_rgbd2/navigate_to_pose
+    compute_path_actions:
+    - /robot_1/compute_path_to_pose
+    - /omokai_tb3_rgbd1/compute_path_to_pose
+    - /omokai_tb3_rgbd2/compute_path_to_pose
+    spin_actions:
+    - /robot_1/spin
+    - /omokai_tb3_rgbd1/spin
+    - /omokai_tb3_rgbd2/spin
+    local_map_topics:
+    - /robot_1/map
+    - /omokai_tb3_rgbd1/map
+    - /omokai_tb3_rgbd2/map
+    dock_sequence:
+    - robot_1
+    - omokai_tb3_rgbd2
+    - omokai_tb3_rgbd1
+    dock_action_name: /omokai/dock_agent
+    circular_desk_verification_enabled: false
+    circular_desk_center_x: 1.6
+    circular_desk_center_y: 3.7
+    circular_desk_check_radius_m: 2.2
+    circular_desk_viewpoints:
+    - 2.95
+    - 3.7
+    - 3.142
+    - 2.55
+    - 2.75
+    - 2.356
+    - 1.6
+    - 2.35
+    - 1.571
+    - 0.65
+    - 2.75
+    - 0.785
+    - 0.25
+    - 3.7
+    - 0.0
+    - 0.65
+    - 4.65
+    - -0.785
+    - 1.6
+    - 5.05
+    - -1.571
+    - 2.55
+    - 4.65
+    - -2.356
+    circular_desk_max_viewpoints: 6
+    circular_desk_min_successful_viewpoints: 3
+    circular_desk_stagnation_limit: 2
+    circular_desk_spin_yaw_rad: 6.1
+    circular_desk_min_unknown_reduction_cells: 10
+    final_scan_enabled: false
+    final_scan_yaw_rad: 6.1
+    alignment_gradual_apply_enabled: false
+    alignment_min_overlap_samples: 1000
+    alignment_min_score: 0.8
+    alignment_min_improvement: 0.04
+    alignment_min_agreement_count: 4
+    alignment_max_translation_m: 0.15
+    alignment_max_yaw_rad: 0.01745329252
+    alignment_boundary_margin_m: 0.025
+    alignment_boundary_margin_yaw_rad: 0.00218166156
+    alignment_max_steps_per_robot: 4
+    alignment_evaluation_wait_sec: 24.0
+    alignment_score_rollback_tolerance: 0.02
+    global_map_topic: /global_map
+    map_output_root: ~/omokai_ws/maps/automatic_missions
+    save_local_maps: true
+    free_threshold: 25
+    occupied_threshold: 65
+    freeze_control_topic: /global_mapping/freeze_control
+    freeze_ack_timeout_sec: 6.0
+    freeze_map_before_docking: true

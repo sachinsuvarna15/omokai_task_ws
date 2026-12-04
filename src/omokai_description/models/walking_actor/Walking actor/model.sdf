@@ -1,0 +1,60 @@
+<?xml version="1.0" ?>
+<sdf version="1.6">
+  <actor name="walking_person_1">
+
+    <skin>
+      <filename>/home/sachin/omokai_ws/src/omokai_description/models/walking_actor/Walking actor/meshes/walk.dae</filename>
+      <scale>1.0</scale>
+    </skin>
+
+    <pose>0 0 0 0 0 0</pose>
+
+    <animation name="walking">
+      <filename>/home/sachin/omokai_ws/src/omokai_description/models/walking_actor/Walking actor/meshes/walk.dae</filename>
+      <scale>1.000000</scale>
+      <interpolate_x>true</interpolate_x>
+    </animation>
+
+    <script>
+      <loop>false</loop>
+      <delay_start>999999.0</delay_start>
+      <auto_start>false</auto_start>
+
+      <trajectory id="0" type="walking">
+        <waypoint>
+          <time>0.0</time>
+          <pose>0 0 0 0 0 0</pose>
+        </waypoint>
+
+        <waypoint>
+          <time>1.0</time>
+          <pose>0 0 0 0 0 0</pose>
+        </waypoint>
+      </trajectory>
+    </script>
+
+  
+    <plugin
+      filename="/home/sachin/omokai_ws/install/gazebo_ros_actor_plugin/lib/libgazebo_ros_actor_plugin.so"
+      name="gazebo_ros_actor_plugin::GazeboRosActorCommand">
+
+      <follow_mode>velocity</follow_mode>
+
+      <vel_topic>/human_actor/cmd_vel</vel_topic>
+      <path_topic>/cmd_path</path_topic>
+
+      <animation>walking</animation>
+      <animation_factor>6.0</animation_factor>
+
+      <linear_velocity>2.8</linear_velocity>
+      <linear_tolerance>0.08</linear_tolerance>
+
+      <angular_velocity>3.5</angular_velocity>
+      <angular_tolerance>0.08</angular_tolerance>
+
+      <default_rotation>1.57</default_rotation>
+
+    </plugin>
+
+  </actor>
+</sdf>

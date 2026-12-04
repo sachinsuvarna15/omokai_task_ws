@@ -1,0 +1,17 @@
+<package format="3">
+  <name>omokai_formation_control</name>
+  <version>7.1.1</version>
+  <description>Standalone moving-slot formation controller and isolated Nav2/formation command-status mux. V7.1.1 uses live map-to-base TF for follower control pose.</description>
+  <maintainer email="sachinsuvarna155@gmail.com">Sachin Suvarna</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>nav2_msgs</exec_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

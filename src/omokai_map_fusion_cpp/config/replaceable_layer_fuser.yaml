@@ -1,0 +1,69 @@
+replaceable_layer_fuser:
+  ros__parameters:
+    use_sim_time: true
+    map_frame: map
+    map_topic: /global_map
+    map_metadata_topic: /global_map_metadata
+    status_topic: /global_mapping/status
+    reset_service: /global_mapping/reset
+    quarantine_topic: /multi_robot_exploration/slam_quarantine
+    robot_names:
+    - robot_1
+    - omokai_tb3_rgbd1
+    - omokai_tb3_rgbd2
+    source_map_topics:
+    - /robot_1/map
+    - /omokai_tb3_rgbd1/map
+    - /omokai_tb3_rgbd2/map
+    base_frames:
+    - base_footprint
+    - omokai_tb3_rgbd1/base_footprint
+    - omokai_tb3_rgbd2/base_footprint
+    robot_footprint_mask_enabled: true
+    robot_footprint_mask_radius: 0.32
+    resolution: 0.05
+    width: 600
+    height: 600
+    origin_x: -15.0
+    origin_y: -15.0
+    fusion_rate: 1.0
+    status_period_sec: 2.0
+    tf_timeout: 0.2
+    minimum_sources: 1
+    free_threshold: 25
+    occupied_threshold: 65
+    uncertain_value: 50
+    occupied_dilation_cells: 0
+    resolution_tolerance: 1.0e-05
+    clear_layer_on_quarantine: false
+    freeze_last_good_on_automatic_quarantine: true
+    clear_layer_on_manual_quarantine: true
+    manual_quarantine_sources:
+    - manual_test
+    - manual_operator
+    require_fresh_map_after_release: true
+    alignment_shadow_enabled: true
+    alignment_reference_robot: robot_1
+    alignment_estimation_period_sec: 5.0
+    alignment_max_translation_m: 0.2
+    alignment_translation_step_m: 0.025
+    alignment_max_yaw_rad: 0.0523598776
+    alignment_yaw_step_rad: 0.00436332313
+    alignment_match_radius_cells: 1
+    alignment_min_overlap_samples: 1000
+    alignment_max_samples: 2500
+    alignment_conflict_weight: 0.5
+    alignment_min_score: 0.8
+    alignment_min_improvement: 0.02
+    alignment_agreement_translation_m: 0.075
+    alignment_agreement_yaw_rad: 0.00872664626
+    alignment_stable_estimates_required: 3
+    alignment_control_topic: /global_mapping/alignment_control
+    alignment_gradual_apply_enabled: true
+    alignment_apply_translation_step_m: 0.025
+    alignment_apply_yaw_step_rad: 0.00218166156
+    alignment_apply_max_total_translation_m: 0.2
+    alignment_apply_max_total_yaw_rad: 0.0523598776
+    alignment_boundary_margin_translation_m: 0.025
+    alignment_boundary_margin_yaw_rad: 0.00218166156
+    freeze_control_topic: /global_mapping/freeze_control

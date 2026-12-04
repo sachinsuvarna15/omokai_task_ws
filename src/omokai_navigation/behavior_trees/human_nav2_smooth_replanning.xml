@@ -1,0 +1,208 @@
+<?xml version="1.0"?>
+
+<!--
+  ==========================================================
+  OMOKAI HUMAN NAVIGATION BT
+  ==========================================================
+
+  Behavior:
+
+    1. Compute a raw collision-aware path using SmacPlanner2D.
+
+    2. Try to smooth that path using SimpleSmoother with
+       collision checking ENABLED.
+
+    3. If smoothing succeeds:
+           Follow the smoothed path.
+
+       If smoothing fails:
+           Fall back immediately to the original raw path.
+
+    4. Keep following the current selected path while its
+       remaining section remains valid.
+
+    5. Replan only when:
+           - the goal changes, or
+           - the remaining current path becomes invalid.
+
+  Result:
+
+    Normal case:
+        Raw path
+            ->
+        Smooth collision-free path
+            ->
+        MPPI follows smooth path
+
+    Smoothing collision failure:
+        Raw path
+            ->
+        SmoothPath fails
+            ->
+        Raw path copied to path_to_follow
+            ->
+        MPPI follows safe raw path
+
+  This prevents:
+      - NavigateToPose aborting immediately with smoother error 503
+      - unsafe smoothing with collision checking disabled
+      - unnecessary continuous path replacement
+-->
+
+
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+
+  <BehaviorTree ID="MainTree">
+
+    <PipelineSequence name="HumanNavigationWithSafeSmoothingFallback">
+
+
+      <!-- ==================================================
+           PATH MANAGEMENT
+           ==================================================
+
+           Once per second:
+
+             Keep current selected path if:
+               - goal has not changed
+               - remaining path is still valid
+
+             Otherwise:
+               - compute a new raw path
+               - try to smooth it
+               - use raw path if smoothing fails
+           ================================================== -->
+
+      <RateController hz="1.0">
+
+        <Fallback name="KeepCurrentHumanPathOrReplan">
+
+
+          <!-- ==============================================
+               KEEP CURRENT PATH WHEN STILL VALID
+               ============================================== -->
+
+          <ReactiveSequence name="KeepCurrentHumanPathIfValid">
+
+            <!--
+              Replanning is required when a new navigation
+              goal has been received.
+            -->
+            <Inverter>
+
+              <GlobalUpdatedGoal/>
+
+            </Inverter>
+
+
+            <!--
+              Only validate the remaining portion of the
+              currently selected path.
+            -->
+            <TruncatePathLocal
+              input_path="{path_to_follow}"
+              output_path="{remaining_path}"
+              distance_forward="-1"
+              distance_backward="0.0"/>
+
+
+            <!--
+              Success means the currently selected path may
+              continue being followed.
+            -->
+            <IsPathValid
+              path="{remaining_path}"/>
+
+          </ReactiveSequence>
+
+
+          <!-- ==============================================
+               COMPUTE NEW PATH AND CHOOSE SAFE VERSION
+               ============================================== -->
+
+          <Sequence name="ComputeAndSelectHumanPath">
+
+
+            <!--
+              First compute the original planner path.
+
+              This remains untouched in {raw_path}, so it can
+              always be used as the fallback if smoothing fails.
+            -->
+            <ComputePathToPose
+              goal="{goal}"
+              path="{raw_path}"
+              planner_id="GridBased"
+              error_code_id="{compute_path_error_code}"/>
+
+
+            <!--
+              Preferred behavior:
+                  use collision-checked smoothed path.
+
+              Fallback behavior:
+                  copy original raw path into path_to_follow.
+            -->
+            <Fallback name="PreferSmoothPathOtherwiseUseRawPath">
+
+
+              <!-- ==========================================
+                   OPTION 1:
+                   COLLISION-SAFE SMOOTHED PATH
+                   ========================================== -->
+
+              <SmoothPath
+                unsmoothed_path="{raw_path}"
+                smoothed_path="{path_to_follow}"
+                smoother_id="SimpleSmoother"
+                check_for_collisions="true"
+                error_code_id="{smoother_error_code}"/>
+
+
+              <!-- ==========================================
+                   OPTION 2:
+                   RAW PLANNER PATH FALLBACK
+
+                   Executed only when SmoothPath returns
+                   FAILURE, including error 503.
+                   ========================================== -->
+
+              <SetBlackboard
+                output_key="path_to_follow"
+                value="{raw_path}"/>
+
+
+            </Fallback>
+
+          </Sequence>
+
+        </Fallback>
+
+      </RateController>
+
+
+      <!-- ==================================================
+           FOLLOW EXACTLY ONE SELECTED PATH
+           ==================================================
+
+           path_to_follow contains either:
+
+             - the successfully smoothed path, or
+             - the original raw planner path when smoothing
+               failed.
+
+           MPPI never receives both paths simultaneously.
+           ================================================== -->
+
+      <FollowPath
+        path="{path_to_follow}"
+        controller_id="FollowPath"
+        goal_checker_id="goal_checker"
+        error_code_id="{follow_path_error_code}"/>
+
+
+    </PipelineSequence>
+
+  </BehaviorTree>
+
+</root>

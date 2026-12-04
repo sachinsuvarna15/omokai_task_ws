@@ -1,0 +1,10 @@
+string mission_id
+string finder_robot
+string target_class
+float32 confidence
+geometry_msgs/PoseStamped target_pose
+string evidence_uri
+---
+bool accepted
+bool newly_latched
+string message

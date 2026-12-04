@@ -1,0 +1,8 @@
+string agent_id
+string requester
+---
+bool released
+string current_owner
+string current_requester
+int32 current_priority
+string message

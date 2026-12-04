@@ -1,0 +1,5 @@
+string resource_id
+string owner_id
+---
+bool released
+string message

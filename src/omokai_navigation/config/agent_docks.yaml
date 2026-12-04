@@ -1,0 +1,74 @@
+agents:
+
+  robot_1:
+    agent_type: robot
+    entity_name: omokai_tb3_rgbd
+
+    dock:
+      dock_id: robot_1_home
+      dock_type: home_pose
+      frame_id: map
+
+      pose:
+        x: -2.464
+        y: 6.774
+        yaw: -1.57
+
+      position_tolerance: 0.35
+      yaw_tolerance: 0.20
+
+      precision_max_attempts: 3
+      settle_time_sec: 0.75
+      correction_retry_delay_sec: 0.50
+
+    navigation:
+      action_name: /navigate_to_pose
+      robot_base_frame: base_link
+      requires_localization_ready: true
+
+    mission_preemption:
+      enabled: true
+      route_active_topic: /omokai/route/active
+      route_stop_service: /omokai/route/stop
+      preempt_navigation: true
+      timeout_sec: 8.0
+      navigation_cancel_timeout_sec: 5.0
+      settle_time_sec: 0.25
+
+
+  human_1:
+    agent_type: actor
+    entity_name: walking_person_1
+    collision_proxy_entity: walking_person_collision_1
+
+    dock:
+      dock_id: human_1_home
+      dock_type: home_pose
+      frame_id: map
+
+      pose:
+        x: -0.592
+        y: 6.582
+        yaw: -1.57
+
+      position_tolerance: 0.35
+      yaw_tolerance: 0.20
+
+      precision_max_attempts: 3
+      settle_time_sec: 0.75
+      correction_retry_delay_sec: 0.50
+
+    navigation:
+      action_name: /human_nav2/navigate_to_pose
+      robot_base_frame: walking_person_1
+      requires_localization_ready: false
+
+    mission_preemption:
+      enabled: true
+      route_active_topic: /omokai/human_route/active
+      route_stop_service: /omokai/human_route/stop
+      preempt_navigation: true
+      timeout_sec: 8.0
+      navigation_cancel_timeout_sec: 5.0
+      settle_time_sec: 0.25
+

@@ -1,0 +1,9 @@
+string resource_id
+string owner_id
+string direction
+float32 lease_sec
+---
+bool granted
+string current_owner
+float32 lease_remaining_sec
+string message

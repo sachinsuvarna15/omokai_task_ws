@@ -1,0 +1,13 @@
+std_msgs/Header header
+string mission_id
+string mode
+string formation
+string phase
+bool active
+bool paused
+bool all_agents_ready
+string finder_robot
+string target_class
+geometry_msgs/Pose target_pose
+omokai_fleet_interfaces/FleetAgentState[] agents
+string detail

@@ -1,0 +1,17 @@
+<library path="omokai_nav2_formation_controller">
+  <class
+    type="omokai_nav2_formation_controller::FormationController"
+    base_class_type="nav2_core::Controller">
+    <description>Omokai V2 pairwise predecessor-trail formation tracking inside Nav2 ControllerServer.</description>
+  </class>
+  <class
+    type="omokai_nav2_formation_controller::FormationGoalChecker"
+    base_class_type="nav2_core::GoalChecker">
+    <description>Keeps formation FollowPath alive until the Fleet owner explicitly cancels it.</description>
+  </class>
+  <class
+    type="omokai_nav2_formation_controller::FormationProgressChecker"
+    base_class_type="nav2_core::ProgressChecker">
+    <description>Allows valid formation rotation/short holds without global-goal progress timeout.</description>
+  </class>
+</library>

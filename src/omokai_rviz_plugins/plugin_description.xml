@@ -1,0 +1,37 @@
+<library path="omokai_rviz_plugins">
+
+  <class
+    name="omokai_rviz_plugins/RobotSelectorPanel"
+    type="omokai_rviz_plugins::RobotSelectorPanel"
+    base_class_type="rviz_common::Panel">
+
+    <description>
+      Selects robot_1, robot_2 or robot_3 as the target
+      for the Omokai multi-robot Nav2 Goal action router.
+    </description>
+  </class>
+
+  <class
+    name="omokai_rviz_plugins/MultiRobotNav2GoalTool"
+    type="omokai_rviz_plugins::MultiRobotNav2GoalTool"
+    base_class_type="rviz_common::Tool">
+
+    <description>
+      Action-based Nav2 Goal tool for the robot selected
+      in the Omokai Robot Selector panel.
+    </description>
+  </class>
+
+
+  <class
+    name="omokai_rviz_plugins/FleetManagerPanel"
+    type="omokai_rviz_plugins::FleetManagerPanel"
+    base_class_type="rviz_common::Panel">
+
+    <description>
+      Omokai Fleet Manager panel with Fleet type selection, Start/Pause/Resume/Stop,
+      and generic live Fleet status.
+    </description>
+  </class>
+
+</library>

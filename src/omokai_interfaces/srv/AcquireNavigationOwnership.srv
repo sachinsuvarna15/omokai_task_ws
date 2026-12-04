@@ -1,0 +1,10 @@
+string agent_id
+string requester
+string requested_owner
+bool allow_preempt
+---
+bool granted
+string current_owner
+string current_requester
+int32 current_priority
+string message

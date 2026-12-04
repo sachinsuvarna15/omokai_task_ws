@@ -1,0 +1,82 @@
+slam_loop_safety_supervisor:
+  ros__parameters:
+    use_sim_time: true
+
+    robot_names:
+      - robot_1
+      - omokai_tb3_rgbd1
+      - omokai_tb3_rgbd2
+
+    slam_map_frames:
+      - robot_1/slam_map
+      - omokai_tb3_rgbd1/slam_map
+      - omokai_tb3_rgbd2/slam_map
+
+    odom_frames:
+      - odom
+      - omokai_tb3_rgbd1/odom
+      - omokai_tb3_rgbd2/odom
+
+    slam_nodes:
+      - /robot_1/slam_toolbox
+      - /omokai_tb3_rgbd1/slam_toolbox
+      - /omokai_tb3_rgbd2/slam_toolbox
+
+    quarantine_topic: /multi_robot_exploration/slam_quarantine
+    status_topic: /slam_safety/status
+
+    monitor_rate: 10.0
+    tf_timeout: 0.03
+    tf_buffer_duration: 30.0
+    maximum_sample_gap_sec: 1.0
+    startup_grace_sec: 8.0
+
+    # Established detection boundary. Crossing it always triggers validation.
+    # This remains 0.85 m and is not relaxed.
+    translation_jump_threshold_m: 0.85
+    yaw_jump_threshold_rad: 0.1745329252  # 10 degrees
+
+    # Only a clearly impossible one-frame teleport bypasses map validation.
+    # Corrections such as the observed 1.9-2.3 m events are validated using
+    # transform stability and a fresh corrected local OccupancyGrid.
+    catastrophic_translation_m: 5.0
+    catastrophic_yaw_rad: 0.6981317008  # 40 degrees
+
+    # The local map is published every 10 s in the current SLAM launch, so the
+    # validation window must allow time for a post-correction map message.
+    validation_min_sec: 2.0
+    validation_timeout_sec: 25.0
+    stable_translation_delta_m: 0.03
+    stable_yaw_delta_rad: 0.0174532925  # 1 degree
+    stable_samples_required: 20
+    maximum_unstable_samples: 4
+
+    # Repeated corrections still indicate an unstable graph even if each one
+    # individually settles.
+    correction_repeat_window_sec: 60.0
+    correction_repeat_limit: 6
+    manual_release_grace_sec: 5.0
+    automatic_release_grace_sec: 5.0
+
+    # Corrected-map structural validation. Occupancy observations may overlap;
+    # this only rejects collapse or implausible cell-count changes.
+    occupied_threshold: 65
+    minimum_valid_known_cells: 500
+    minimum_known_retained_ratio: 0.60
+    minimum_occupied_retained_ratio: 0.35
+    maximum_occupied_growth_ratio: 3.0
+    map_resolution_tolerance: 0.0001
+    require_fresh_map_after_correction: true
+
+    # /pose covariance is recorded in status. It is optional for automatic
+    # release because some Slam Toolbox builds publish zero/stale covariance
+    # while stationary.
+    require_pose_evidence: false
+    pose_evidence_timeout_sec: 5.0
+    maximum_position_variance: 2.0
+    maximum_yaw_variance: 1.0
+
+    checkpoint_interval_sec: 30.0
+    checkpoint_stability_sec: 10.0
+    checkpoint_keep_per_robot: 5
+    checkpoint_directory: /home/sachin/omokai_ws/slam_checkpoints

@@ -1,0 +1,13 @@
+std_msgs/Header header
+string robot_id
+bool pose_ready
+bool localization_ready
+bool route_active
+geometry_msgs/Pose pose
+float32 pose_age_sec
+string localization_state
+string navigation_state
+string route_state
+string assigned_mode
+string assigned_task
+string detail
